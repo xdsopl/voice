@@ -28,8 +28,9 @@ README.md for usage and how it works.
   coefficients of the envelope in bit planes, and gets them back into a
   `Voice` in `decode()`, from as many of the bytes as there are.
 - `cdf97.hh`, `bits.hh`: the CDF 9/7 wavelet by lifting, and the bit writer
-  and reader, the adaptive Rice coding of integers and the run lengths of
-  zero bits, ported from [xdsopl/dwt](https://github.com/xdsopl/dwt).
+  and reader with the binary arithmetic coder over them, its adaptive
+  contexts and its Elias gamma codes of integers, ported from
+  [xdsopl/dwt](https://github.com/xdsopl/dwt) and its arithmetic branches.
 - `analyze.cc`: the native program, which reads a WAV file at 8000 or
   16000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
   Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics.
@@ -229,29 +230,46 @@ so code must:
 - The codec codes the whole recording at once, into at most as many bytes as
   the bitrate allows over its length. The voicing goes as alternating runs
   of unvoiced and voiced frames, the pitch of each voiced run in eighths of a
-  semitone, first its value, then its changes, all as adaptive Rice codes:
-  about 200 to 300 bits per second of speech. The envelope minus its mean,
+  semitone, its first against the last of the run before, then its
+  changes: about 200 to 270 bits per second of speech. The envelope minus its mean,
   rounded to a dB, goes through the CDF 9/7 wavelet over the frames of each
   band and then over the bands of each frame, while there are at least eight,
   a tensor product: the changes over time and over frequency differ too
   much in scale for the square subbands of an image, which cost about 10%
   more. The coefficients, in steps of a quarter dB with a dead zone around
   zero, go in bit planes from the most significant down, each plane through
-  all subbands from coarse to fine, as in xdsopl/dwt: the run lengths of the
-  coefficients that become significant, with their signs, then a bit more
-  of each that already was. Cutting this anywhere is what sets the bitrate,
+  all subbands from coarse to fine, as in xdsopl/dwt: whether each
+  coefficient becomes significant, with its sign when it does, then a bit
+  more of each that already was. Each subband skips the planes above its
+  largest coefficient. Cutting this anywhere is what sets the bitrate,
   so the decoder gets the coarse envelope first. The finest subband over time
   counts in steps twice as large and the next in steps of the square root of
   two: the quickest changes are heard the least, and that saves 15 to 20% at
   the same distance of the spectra. The decoder puts what it lacks of a
   coefficient at 0.375 of the uncertain step, a little below the middle.
+- The whole stream goes through one binary arithmetic coder, with 16
+  bits of range as in the arithmetic branches of xdsopl/dwt, each bit in a
+  context of its own kind. Integers are Elias gamma codes of one more, the
+  unary length in contexts by its position and the bits after it as they
+  are. The probability of a context moves a 32nd of the way to each bit, in
+  steps of 1/4096: counting the zeros over a window of 64 or 256 bits, as the
+  branches do, did as well with a window of 256, worse with 64, and needs
+  the window per context. Whether a coefficient becomes significant takes
+  the context of how many of its neighbours before it in time and frequency
+  already are, its sign the sign of such a neighbour, and a change of pitch
+  the sign of the change before. Against run lengths and Rice codes, this
+  takes 8 to 14% fewer bytes for the same coefficients, more at coarse steps
+  where the pitch weighs more, and gets the spectra about 0.1 to 0.3 dB
+  closer at the same bitrate. Without skipping the empty planes of each
+  subband, the arithmetic coder lost to the run lengths: even a probability
+  of 1/256 costs too much on the long runs of zeros of the top planes. More
+  contexts, by more neighbours, by the finest subbands or for the first bit
+  after a coefficient became significant, gained less than 1%.
 - At 1200 bits per second, the spectra of the synthesis from the decoded
-  voice are about 0.8 to 1 dB further from the original than those of the
+  voice are about 0.7 to 0.9 dB further from the original than those of the
   synthesis as analyzed, measured as for the envelope, at 2000 bits per second
-  about 0.4 to 0.5 dB, and at 800 about 1.3 to 2 dB. A model of the neighbours of each coefficient, with an ideal
-  adaptive coder, cost more than it saved on recordings this short, and a
-  floor under the envelope, against the bits spent on silence, took the quiet
-  frames with it.
+  about 0.3 to 0.4 dB, and at 800 about 1.2 to 1.8 dB. A floor under the
+  envelope, against the bits spent on silence, took the quiet frames with it.
 - Voicing is all or nothing per frame: voiced frames get only harmonics and
   unvoiced ones only noise, so breathy and fricative parts of voiced sounds
   are missing.

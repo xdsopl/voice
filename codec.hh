@@ -29,9 +29,9 @@ struct Codec
 	// the coefficients in the order they are coded, their position in the envelope and their weight
 	int coef[coefs_max], order[coefs_max];
 	value weight[coefs_max];
-	// where each subband starts in that order
-	int start[64];
-	int subbands;
+	// where each subband starts in that order, and how many bands it has
+	int start[64], width[64];
+	int subbands, sub_planes[64];
 
 	// the levels of the wavelet over n samples, and for each sample at which level it became highpass, zero for the lowpass
 	static int levels(int *level, int n)
@@ -60,7 +60,11 @@ struct Codec
 				int ff = sum - ft;
 				if (ff > fl)
 					continue;
-				start[subbands++] = pos;
+				start[subbands] = pos;
+				width[subbands] = 0;
+				for (int b = 0; b < bands; ++b)
+					width[subbands] += far(freq[b], fl) == ff;
+				++subbands;
 				for (int t = 0; t < frames; ++t) {
 					if (far(time[t], tl) != ft)
 						continue;
@@ -122,18 +126,55 @@ struct Codec
 		}
 	}
 	static const int sgn_mask = 1 << 30, sig_mask = 1 << 29, ref_mask = 1 << 28, mag_mask = ref_mask - 1;
-	// one bit plane of a subband: first whether each coefficient not yet significant becomes so, with its sign
-	// when it does, then the next bit of those that were significant before this plane
-	static int encode_plane(RLEWriter *rle, int *val, int num, int plane)
+	// the contexts of the arithmetic coder
+	enum {
+		// whether a coefficient becomes significant, by how many of its neighbours before it already are
+		sig_ctx = 0,
+		// its sign, by the sign of a significant neighbour before it, if any
+		sign_ctx = sig_ctx + 3,
+		// the bits after it became significant
+		ref_ctx = sign_ctx + 5,
+		unvoiced_ctx = ref_ctx + 1,
+		voiced_ctx = unvoiced_ctx + ACBase::number_contexts,
+		// the first pitch of a voiced run against the last of the run before
+		first_ctx = voiced_ctx + ACBase::number_contexts,
+		// the changes of pitch, by the sign of the change before
+		change_ctx = first_ctx + ACBase::signed_contexts,
+		head_ctx = change_ctx + 3 * ACBase::signed_contexts,
+		level_ctx = head_ctx + ACBase::number_contexts,
+		skip_ctx = level_ctx + ACBase::signed_contexts,
+		contexts = skip_ctx + ACBase::number_contexts
+	};
+	typedef ACWriter<contexts> ac_writer;
+	typedef ACReader<contexts> ac_reader;
+	static int significance(const int *val, int i, int w)
+	{
+		int known = sig_mask | ref_mask;
+		int a = i % w && (val[i - 1] & known);
+		int b = i >= w && (val[i - w] & known);
+		return sig_ctx + a + b;
+	}
+	static int sign(const int *val, int i, int w)
+	{
+		int known = sig_mask | ref_mask;
+		if (i % w && (val[i - 1] & known))
+			return sign_ctx + 1 + !!(val[i - 1] & sgn_mask);
+		if (i >= w && (val[i - w] & known))
+			return sign_ctx + 3 + !!(val[i - w] & sgn_mask);
+		return sign_ctx;
+	}
+	// one bit plane of a subband with w bands per frame: first whether each coefficient not yet significant becomes
+	// so, with its sign when it does, then the next bit of those that were significant before this plane
+	static int encode_plane(ac_writer *ac, int *val, int num, int w, int plane)
 	{
 		int bit_mask = 1 << plane;
 		for (int i = 0; i < num; ++i) {
 			if (!(val[i] & ref_mask)) {
 				int bit = val[i] & bit_mask;
-				if (rle->put(bit))
+				if (ac->put(bit, significance(val, i, w)))
 					return -1;
 				if (bit) {
-					if (rle->put_bit(val[i] & sgn_mask))
+					if (ac->put(val[i] & sgn_mask, sign(val, i, w)))
 						return -1;
 					val[i] |= sig_mask;
 				}
@@ -141,7 +182,7 @@ struct Codec
 		}
 		for (int i = 0; i < num; ++i) {
 			if (val[i] & ref_mask) {
-				if (rle->put_bit(val[i] & bit_mask))
+				if (ac->put(val[i] & bit_mask, ref_ctx))
 					return -1;
 			} else if (val[i] & sig_mask) {
 				val[i] ^= sig_mask | ref_mask;
@@ -149,15 +190,15 @@ struct Codec
 		}
 		return 0;
 	}
-	static int decode_plane(RLEReader *rle, int *val, int num, int plane)
+	static int decode_plane(ac_reader *ac, int *val, int num, int w, int plane)
 	{
 		for (int i = 0; i < num; ++i) {
 			if (!(val[i] & ref_mask)) {
-				int bit = rle->get();
+				int bit = ac->get(significance(val, i, w));
 				if (bit < 0)
 					return bit;
 				if (bit) {
-					int sgn = rle->get_bit();
+					int sgn = ac->get(sign(val, i, w));
 					if (sgn < 0)
 						return sgn;
 					val[i] |= (1 << plane) | (sgn ? sgn_mask : 0) | sig_mask;
@@ -166,7 +207,7 @@ struct Codec
 		}
 		for (int i = 0; i < num; ++i) {
 			if (val[i] & ref_mask) {
-				int bit = rle->get_bit();
+				int bit = ac->get(ref_ctx);
 				if (bit < 0)
 					return bit;
 				val[i] |= bit << plane;
@@ -192,30 +233,33 @@ struct Codec
 		int frames = voice.frames, coefs = frames * bands;
 		capacity = std::min(std::max(capacity, 1), bytes_max);
 		BitWriter bits(data, capacity);
-		VLIWriter head(&bits);
+		ac_writer ac(&bits);
 		int quarter = std::max(int(4 * step + value(0.5)), 1);
 		step = value(quarter) / 4;
-		head.put(voice.length);
-		head.put(quarter);
+		ac.put_number(voice.length, head_ctx);
+		ac.put_number(quarter, head_ctx);
 		// the voicing as alternating runs, starting with an unvoiced one, and the pitch of each voiced run
 		// as its first pitch and the changes after it
-		VLIWriter runs(&bits), pitch(&bits);
+		int prev = 0;
 		for (int t = 0; t < frames;) {
 			int u = t;
 			while (u < frames && voice.pitch[u] <= 0)
 				++u;
-			runs.put(u - t);
+			ac.put_number(u - t, unvoiced_ctx);
 			if (u == frames)
 				break;
 			int v = u;
 			while (v < frames && voice.pitch[v] > 0)
 				++v;
-			runs.put(v - u - 1);
-			int prev = pitch_index(voice.pitch[u]);
-			pitch.put(prev);
+			ac.put_number(v - u - 1, voiced_ctx);
+			int p = pitch_index(voice.pitch[u]), change = 0;
+			ac.put_signed(p - prev, first_ctx);
+			prev = p;
 			for (int i = u + 1; i < v; ++i) {
-				int p = pitch_index(voice.pitch[i]);
-				pitch.put_signed(p - prev);
+				p = pitch_index(voice.pitch[i]);
+				int c = (change > 0) - (change < 0) + 1;
+				change = p - prev;
+				ac.put_signed(change, change_ctx + c * ACBase::signed_contexts);
 				prev = p;
 			}
 			t = v;
@@ -224,29 +268,35 @@ struct Codec
 		for (int i = 0; i < coefs; ++i)
 			mean += voice.envelope[i];
 		int level = int(std::nearbyint(mean / std::max(coefs, 1)));
-		head.put_signed(level);
+		ac.put_signed(level, level_ctx);
 		for (int i = 0; i < coefs; ++i)
 			temp[i] = voice.envelope[i] - level;
 		forward(temp, frames);
 		arrange(frames);
 		// a dead zone of a step around zero, the magnitude of the others in steps truncated
-		int max = 0;
-		for (int i = 0; i < coefs; ++i) {
-			value v = temp[order[i]] / (step * weight[i]);
-			int mag = std::min(int(std::abs(v)), mag_mask);
-			max = std::max(max, mag);
-			coef[i] = mag | (v < 0 ? sgn_mask : 0);
-		}
 		int planes = 0;
-		while (max >> planes)
-			++planes;
-		head.put(planes);
-		RLEWriter rle(&head);
+		for (int s = 0; s < subbands; ++s) {
+			int max = 0;
+			for (int i = start[s]; i < start[s + 1]; ++i) {
+				value v = temp[order[i]] / (step * weight[i]);
+				int mag = std::min(int(std::abs(v)), mag_mask);
+				max = std::max(max, mag);
+				coef[i] = mag | (v < 0 ? sgn_mask : 0);
+			}
+			sub_planes[s] = 0;
+			while (max >> sub_planes[s])
+				++sub_planes[s];
+			planes = std::max(planes, sub_planes[s]);
+		}
+		// the planes of all, then how many fewer each subband has, which it skips
+		ac.put_number(planes, head_ctx);
+		for (int s = 0; s < subbands; ++s)
+			ac.put_number(planes - sub_planes[s], skip_ctx);
 		for (int plane = planes - 1; plane >= 0; --plane)
 			for (int s = 0; s < subbands; ++s)
-				if (encode_plane(&rle, coef + start[s], start[s + 1] - start[s], plane))
+				if (plane < sub_planes[s] && encode_plane(&ac, coef + start[s], start[s + 1] - start[s], width[s], plane))
 					return bits.bytes();
-		rle.flush();
+		ac.flush();
 		return bits.bytes();
 	}
 	// the voice from bytes of data(), as much of it as there is: its frames, pitch and envelope, returns false when
@@ -254,17 +304,17 @@ struct Codec
 	bool decode(voice_type *voice, int bytes)
 	{
 		BitReader bits(data, std::min(bytes, bytes_max));
-		VLIReader head(&bits);
-		int length = head.get(), quarter = head.get();
+		ac_reader ac(&bits);
+		int length = ac.get_number(head_ctx), quarter = ac.get_number(head_ctx);
 		if (length < 0 || length > voice_type::audio_max || quarter < 1)
 			return false;
 		value step = value(quarter) / 4;
 		int frames = length ? length / hop + 1 : 0, coefs = frames * bands;
 		voice->length = length;
 		voice->frames = frames;
-		VLIReader runs(&bits), pitch(&bits);
+		int prev = 0;
 		for (int t = 0; t < frames;) {
-			int u = runs.get();
+			int u = ac.get_number(unvoiced_ctx);
 			if (u < 0 || t + u > frames)
 				return false;
 			for (int i = t; i < t + u; ++i)
@@ -272,36 +322,40 @@ struct Codec
 			t += u;
 			if (t == frames)
 				break;
-			int v = runs.get();
-			if (v < 0 || t + v + 1 > frames)
+			int v = ac.get_number(voiced_ctx), first;
+			if (v < 0 || t + v + 1 > frames || !ac.get_signed(&first, first_ctx))
 				return false;
-			int p = pitch.get();
-			if (p < 0)
-				return false;
+			int p = prev + first, change = 0;
 			voice->pitch[t] = pitch_value(p);
 			for (int i = t + 1; i <= t + v; ++i) {
-				int d;
-				if (!pitch.get_signed(&d))
+				int c = (change > 0) - (change < 0) + 1;
+				if (!ac.get_signed(&change, change_ctx + c * ACBase::signed_contexts))
 					return false;
-				p += d;
+				p += change;
 				voice->pitch[i] = pitch_value(p);
 			}
+			prev = p;
 			t += v + 1;
 		}
-		int level, planes = 0;
-		if (!head.get_signed(&level) || (planes = head.get()) < 0)
+		int level, planes;
+		if (!ac.get_signed(&level, level_ctx) || (planes = ac.get_number(head_ctx)) < 0 || planes > 30)
 			return false;
 		arrange(frames);
 		for (int i = 0; i < coefs; ++i)
 			coef[i] = 0;
 		// how many planes each subband lacks, when the data ends early
 		int missing[64];
-		for (int s = 0; s < subbands; ++s)
-			missing[s] = planes;
-		RLEReader rle(&head);
+		for (int s = 0; s < subbands; ++s) {
+			int skip = ac.get_number(skip_ctx);
+			if (skip < 0 || skip > planes)
+				return false;
+			missing[s] = sub_planes[s] = planes - skip;
+		}
 		for (int plane = planes - 1, done = 0; plane >= 0 && !done; --plane) {
 			for (int s = 0; s < subbands; ++s) {
-				if (decode_plane(&rle, coef + start[s], start[s + 1] - start[s], plane)) {
+				if (plane >= sub_planes[s])
+					continue;
+				if (decode_plane(&ac, coef + start[s], start[s + 1] - start[s], width[s], plane)) {
 					done = 1;
 					break;
 				}

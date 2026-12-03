@@ -1,14 +1,16 @@
 /*
-Bits in a byte buffer, variable length integers by adaptive Rice coding and run lengths of mostly zero bits
+Bits in a byte buffer and binary arithmetic coding of them with adaptive contexts
 
-Ported from https://github.com/xdsopl/dwt
+The arithmetic coder is ported from the arithmetic branches of https://github.com/xdsopl/dwt
 
-Copyright 2021, 2026 Ahmet Inan <xdsopl@gmail.com>
+Copyright 2025, 2026 Ahmet Inan <xdsopl@gmail.com>
 */
 
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
+#include <algorithm>
 
 // all calls return a negative number once the buffer is full or read to its end, and keep doing so
 struct BitWriter
@@ -24,13 +26,6 @@ struct BitWriter
 			buf[cnt >> 3] = 0;
 		buf[cnt >> 3] |= (!!bit) << (cnt & 7);
 		++cnt;
-		return 0;
-	}
-	int write_bits(int val, int num)
-	{
-		for (int i = 0; i < num; ++i)
-			if (put_bit((val >> i) & 1))
-				return -1;
 		return 0;
 	}
 	int bytes() const
@@ -52,140 +47,242 @@ struct BitReader
 		++cnt;
 		return bit;
 	}
-	int read_bits(int *val, int num)
+};
+
+// the probability of a zero in a context, in 1/factor, moving a 2^-shift of the way towards each bit coded in it:
+// a window of about 2^shift bits, with a resolution the counting of zeros over such a window lacks
+struct ACContext
+{
+	static const int factor = 1 << 12, shift = 5;
+	int freq;
+	ACContext() : freq(factor / 2) {}
+	int prob() const
 	{
-		*val = 0;
-		for (int i = 0; i < num; ++i) {
-			int bit = get_bit();
-			if (bit < 0)
-				return bit;
-			*val |= bit << i;
-		}
-		return 0;
+		return freq < 1 ? 1 : freq > factor - 1 ? factor - 1 : freq;
+	}
+	void update(int bit)
+	{
+		freq += ((bit ? 0 : factor) - freq) >> shift;
 	}
 };
 
-// Rice coding whose order follows the values: up by one for each escape, down by two after each value
-struct VLIWriter
+// binary arithmetic coding with 16 bits of range
+struct ACBase
+{
+	static const int factor = ACContext::factor;
+	static const int code_bits = 16, max_value = (1 << code_bits) - 1;
+	static const int first_half = 1 << (code_bits - 1), first_quarter = 1 << (code_bits - 2);
+	static const int last_quarter = first_quarter | first_half;
+	// how many contexts a number takes: one for each length of its Elias gamma prefix, up to the last one
+	static const int number_contexts = 8;
+	// and a signed number: whether it is zero, its sign, then its magnitude less one
+	static const int signed_contexts = 2 + number_contexts;
+};
+
+template <int contexts>
+struct ACWriter : ACBase
 {
 	BitWriter *bits;
-	int order;
-	VLIWriter(BitWriter *bits) : bits(bits), order(0) {}
-	int put_bit(int bit)
+	ACContext ctx[contexts];
+	int count, lower, upper;
+	ACWriter(BitWriter *bits) : bits(bits), count(0), lower(0), upper(max_value) {}
+	// the bit, then as many of the other as were pending
+	int put_bits(int bit)
 	{
-		return bits->put_bit(bit);
-	}
-	int put(int val)
-	{
-		while (val >= 1 << order) {
-			if (bits->put_bit(0))
-				return -1;
-			val -= 1 << order;
-			order += 1;
-		}
-		if (bits->put_bit(1) || bits->write_bits(val, order))
-			return -1;
-		order = order > 2 ? order - 2 : 0;
+		if (count < 0)
+			return count;
+		if (bits->put_bit(bit))
+			return count = -1;
+		for (; count; --count)
+			if (bits->put_bit(!bit))
+				return count = -1;
 		return 0;
 	}
-	// signed values, zigzag: 0, -1, 1, -2, 2 ..
-	int put_signed(int val)
+	// the bit, a zero with the probability freq / factor
+	int encode(int bit, int freq)
 	{
-		return put(val < 0 ? -2 * val - 1 : 2 * val);
-	}
-};
-
-struct VLIReader
-{
-	BitReader *bits;
-	int order;
-	VLIReader(BitReader *bits) : bits(bits), order(0) {}
-	int get_bit()
-	{
-		return bits->get_bit();
-	}
-	int get()
-	{
-		int sum = 0, bit, val;
-		while ((bit = bits->get_bit()) == 0) {
-			sum += 1 << order;
-			order += 1;
-		}
-		if (bit < 0 || bits->read_bits(&val, order))
-			return -1;
-		order = order > 2 ? order - 2 : 0;
-		return val + sum;
-	}
-	// false when out of bits
-	bool get_signed(int *val)
-	{
-		int v = get();
-		if (v < 0)
-			return false;
-		*val = v & 1 ? -(v + 1) / 2 : v / 2;
-		return true;
-	}
-};
-
-// the zero bits as their run lengths, the one bits ending them implied, plain bits wherever they are needed
-struct RLEWriter
-{
-	VLIWriter *vli;
-	int cnt;
-	RLEWriter(VLIWriter *vli) : vli(vli), cnt(0) {}
-	int put(int bit)
-	{
-		if (cnt < 0)
-			return cnt;
+		if (count < 0)
+			return count;
+		int offset = (upper - lower + 1) * freq / factor;
 		if (bit)
-			return cnt = vli->put(cnt);
-		++cnt;
+			lower += offset;
+		else
+			upper = lower + offset - 1;
+		while (1) {
+			if (upper < first_half) {
+				if (put_bits(0))
+					return -1;
+			} else if (lower >= first_half) {
+				if (put_bits(1))
+					return -1;
+				lower -= first_half;
+				upper -= first_half;
+			} else if (lower >= first_quarter && upper < last_quarter) {
+				count += 1;
+				lower -= first_quarter;
+				upper -= first_quarter;
+			} else {
+				break;
+			}
+			lower <<= 1;
+			upper <<= 1;
+			upper |= 1;
+		}
 		return 0;
 	}
-	int put_bit(int bit)
+	int put(int bit, int c)
 	{
-		if (cnt < 0)
-			return cnt;
-		if (cnt > 0 && put(1))
+		bit = !!bit;
+		if (encode(bit, ctx[c].prob()))
 			return -1;
-		return vli->put_bit(bit);
+		ctx[c].update(bit);
+		return 0;
 	}
+	int put_raw(int bit)
+	{
+		return encode(!!bit, factor / 2);
+	}
+	// Elias gamma of val + 1: its length in unary with contexts c to c + number_contexts - 1, then its bits after the leading one as they are
+	int put_number(int val, int c)
+	{
+		unsigned m = val + 1;
+		int len = 0;
+		while (m >> (len + 1))
+			++len;
+		for (int i = 0; i < len; ++i)
+			if (put(1, c + std::min(i, number_contexts - 1)))
+				return -1;
+		if (put(0, c + std::min(len, number_contexts - 1)))
+			return -1;
+		for (int i = len - 1; i >= 0; --i)
+			if (put_raw((m >> i) & 1))
+				return -1;
+		return 0;
+	}
+	int put_signed(int val, int c)
+	{
+		if (put(val != 0, c))
+			return -1;
+		if (!val)
+			return 0;
+		if (put(val < 0, c + 1))
+			return -1;
+		return put_number(std::abs(val) - 1, c + 2);
+	}
+	// enough bits for the reader to tell where in the range the coding ended
 	int flush()
 	{
-		if (cnt < 0)
-			return cnt;
-		return cnt = vli->put(cnt);
+		if (count < 0)
+			return count;
+		count += 1;
+		return put_bits(lower >= first_quarter);
 	}
 };
 
-struct RLEReader
+template <int contexts>
+struct ACReader : ACBase
 {
-	VLIReader *vli;
-	int cnt;
-	RLEReader(VLIReader *vli) : vli(vli), cnt(0) {}
-	int get()
+	BitReader *bits;
+	ACContext ctx[contexts];
+	int count, value, lower, upper;
+	ACReader(BitReader *bits) : bits(bits), count(0), value(0), lower(0), upper(max_value)
 	{
-		if (cnt < 0)
-			return cnt;
-		if (!cnt) {
-			cnt = vli->get();
-			if (cnt < 0)
-				return cnt;
-			return !cnt;
-		}
-		return cnt-- == 1;
+		// a stream shorter than this leaves count negative, so decoding fails
+		for (int i = 0; i < code_bits; ++i)
+			value = (value << 1) | (get_abit() > 0);
 	}
-	int get_bit()
+	// zeros for the bits after the end, as many as the writer could have left out, then an error
+	int get_abit()
 	{
-		if (cnt < 0)
-			return cnt;
-		if (cnt > 0) {
-			int ret = get();
-			if (ret < 0)
-				return ret;
-			if (ret != 1)
-				return cnt = -1;
+		if (count) {
+			if (count < 0)
+				return count;
+			if (++count > code_bits - 2)
+				return count = -1;
+			return 0;
 		}
-		return vli->get_bit();
+		int bit = bits->get_bit();
+		if (bit < 0) {
+			count = 1;
+			return 0;
+		}
+		return bit;
+	}
+	int decode(int freq)
+	{
+		if (count < 0)
+			return count;
+		int range = upper - lower + 1;
+		int bit = range * freq < (value - lower + 1) * factor;
+		int offset = range * freq / factor;
+		if (bit)
+			lower += offset;
+		else
+			upper = lower + offset - 1;
+		while (1) {
+			if (upper < first_half) {
+				// nothing to see here
+			} else if (lower >= first_half) {
+				value -= first_half;
+				lower -= first_half;
+				upper -= first_half;
+			} else if (lower >= first_quarter && upper < last_quarter) {
+				value -= first_quarter;
+				lower -= first_quarter;
+				upper -= first_quarter;
+			} else {
+				break;
+			}
+			lower <<= 1;
+			upper <<= 1;
+			upper |= 1;
+			int b = get_abit();
+			if (b < 0)
+				return b;
+			value = (value << 1) | b;
+		}
+		return bit;
+	}
+	int get(int c)
+	{
+		int bit = decode(ctx[c].prob());
+		if (bit < 0)
+			return bit;
+		ctx[c].update(bit);
+		return bit;
+	}
+	int get_raw()
+	{
+		return decode(factor / 2);
+	}
+	int get_number(int c)
+	{
+		int len = 0, bit;
+		while ((bit = get(c + std::min(len, number_contexts - 1))) == 1)
+			if (++len > 30)
+				return -1;
+		if (bit < 0)
+			return bit;
+		unsigned m = 1;
+		for (int i = 0; i < len; ++i) {
+			if ((bit = get_raw()) < 0)
+				return bit;
+			m = (m << 1) | bit;
+		}
+		return int(m - 1);
+	}
+	// false when out of bits
+	bool get_signed(int *val, int c)
+	{
+		int nz = get(c);
+		if (nz <= 0) {
+			*val = 0;
+			return !nz;
+		}
+		int neg = get(c + 1), mag = get_number(c + 2);
+		if (neg < 0 || mag < 0)
+			return false;
+		*val = neg ? -(mag + 1) : mag + 1;
+		return true;
 	}
 };
