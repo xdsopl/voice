@@ -48,7 +48,12 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, i
 			<< " " << voice->harm_count[t] << std::endl;
 	}
 	std::cerr << "frames: " << frames << ", voiced: " << voiced << std::endl;
-	if (output_name && bitrate > 0) {
+	if constexpr (voice_type::band_max < 8000) {
+		if (bitrate > 0) {
+			std::cerr << "coding needs a rate of at least 16000 Hz" << std::endl;
+			return 1;
+		}
+	} else if (output_name && bitrate > 0) {
 		// the synthesis from what a decoder gets from bitrate bits per second, at most
 		auto *codec = new Codec<value, cmplx, rate>();
 		int capacity = int((long long)bitrate * length / rate / 8);

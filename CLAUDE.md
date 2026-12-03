@@ -39,7 +39,8 @@ README.md for usage and how it works.
   Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics.
   Given an output file and optionally a monotone in Hz, it also writes the
   synthesis as a 32 bit float WAV, and given a bitrate after the monotone,
-  the synthesis from the voice coded into that many bits per second.
+  the synthesis from the voice coded into that many bits per second, at
+  16000 Hz or more.
 - `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice`, a
   `Synth` and a `Codec`, and the stand-ins for standard headers it is built with, copied
   from ROBUSTO (see "WebAssembly module").
@@ -321,6 +322,26 @@ so code must:
   of 1/256 costs too much on the long runs of zeros of the top planes. More
   contexts, by more neighbours, by the finest subbands or for the first bit
   after a coefficient became significant, gained less than 1%.
+- The format of the coded voice is frozen. It has no header, magic or
+  version, as the container it goes into knows it. In order: the number of
+  frames and the step of the envelope in quarters of a dB, always one, the
+  voicing runs with the pitch, the mean of the mix and its image when a frame
+  is voiced, and the mean of the envelope and its image. Don't change what
+  the encoder writes or how the decoder reads it: the contexts and how they
+  adapt, the Elias gamma codes, the wavelet and its levels, the order of the
+  subbands and of the coefficients within them, their weights, the dead zone,
+  the steps of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
+  kHz, and frames of 10 ms. The encoder may choose differently within it, as
+  a better analysis does, and the decoder may make more of it, such as the
+  bias of what it lacks or the synthesis. The decoder refuses what no encoder
+  writes: a pitch outside 0 to 159 steps, 50 to 497.6 Hz, a mean of the mix
+  outside 0 to 2 steps, a mean of the envelope outside -300 to 100 dB, a step
+  above 400 quarters or more than 28 planes, and keeps the envelope within
+  -300 to 100 dB, which the encoder clamps it to. Real voices stay within
+  about -230 to -10 dB, digital silence at the bottom, so this changed no
+  byte they coded to. As the format has its bands up to 8 kHz, the codec
+  needs at least 16000 Hz, and the native program refuses a bitrate at 8000
+  Hz.
 - Before the mix, at 1200 bits per second, the spectra of the synthesis
   from the decoded voice were about 0.6 to 0.8 dB further from the original
   than those of the synthesis as analyzed, measured as for the envelope, at

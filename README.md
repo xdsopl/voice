@@ -37,7 +37,7 @@ With a second file name, it also writes the synthesis from the analysis as a 32 
 ./analyze voice.wav robot.wav 140
 ```
 
-And with a bitrate after the pitch, the synthesis from the voice coded with at most that many bits per second, here as analyzed at 1200 bits per second:
+And with a bitrate after the pitch, the synthesis from the voice coded with at most that many bits per second, at 16000 Hz or more, here as analyzed at 1200 bits per second:
 
 ```
 ./analyze voice.wav coded.wav 0 1200
@@ -62,6 +62,7 @@ sox input.ogg -c 1 -r 48000 -b 16 voice.wav
 * The synthesis uses only the pitch, the envelope and the mix. It sums the harmonics of voiced frames with a fixed random phase each, their amplitudes from the envelope and their share of the mix, with the pitch and the amplitudes linear from one frame to the next, and fades them in and out next to unvoiced frames. Noise with the envelope, 40 ms of it overlap added with a sine window, makes the rest: all of unvoiced frames, and what the mix leaves of voiced ones.
 * For a monotone, the harmonics at the new pitch take their amplitudes from the same envelope, so the vowels stay where they were while the pitch doesn't move.
 * The codec codes the whole recording at once: the voicing as runs, the pitch in quarters of a semitone as changes, the mix of the voiced frames in steps of a half, about 70 to 90 bits per second, and the envelope, as an image of 32 bands by the frames, with the CDF 9/7 wavelet over time and over frequency, its coefficients in bit planes from coarse to fine as in [xdsopl/dwt](https://github.com/xdsopl/dwt), all of it through a binary arithmetic coder with adaptive contexts, as in its arithmetic branches. Cutting the bit planes anywhere sets the bitrate, and the decoder gets as much of the envelope as there is.
+* The format of the coded voice is frozen. It has no header, as the container it goes into knows it, and decodes at 16000, 44100 and 48000 Hz alike.
 
 ### The page
 
