@@ -28,6 +28,11 @@ check: analyze voice_16000.wasm
 	node check.mjs
 	node check_version.mjs
 
+.PHONY: version
+
+version:
+	node version.mjs
+
 .PHONY: webserver
 
 webserver: wasm

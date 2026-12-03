@@ -124,8 +124,8 @@ the first 4 bytes of BLAKE2s (`blake2s.js`, from ROBUSTO) over the name,
 length and bytes of each file in its `page_files`, in that order. Unlike
 ROBUSTO, the page has no service worker and doesn't work offline, so the list
 lives in `version.js` itself. A file the page loads has to be listed there,
-or the fingerprint misses it. `node version.mjs` prints the fingerprint of a
-checkout, `node version.mjs 3f9a1c2b` the commits that have it, and
+or the fingerprint misses it. `make version` or `node version.mjs` prints the
+fingerprint of a checkout, of the files as they are, without building the module, `node version.mjs 3f9a1c2b` the commits that have it, and
 `check_version.mjs`, run by `make check`, checks the list against what the
 page loads and that the page and the checkout agree. The maintainer rebuilds
 and commits the module: don't commit it, even if a build changes it.
