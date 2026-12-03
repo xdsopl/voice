@@ -57,6 +57,8 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <div id="views">
 <p class="legend">spectrogram, with the harmonics of voiced frames, brighter for louder ones</p>
 <canvas id="spec"></canvas>
+<p class="legend">the mix of voiced frames on the scale of the spectrogram, the share of the power of each band that is <b style="color: lime">harmonic</b> rather than <b style="color: dodgerblue">noise</b>, black when unvoiced</p>
+<canvas id="mix"></canvas>
 <p class="legend">pitch from 50 to 500 Hz on a log scale: <b style="color: lime">the tracked pitch</b> and <b style="color: silver">the candidates</b> of each frame, brighter for higher correlation</p>
 <canvas id="pitch"></canvas>
 <p class="legend"><b style="color: lightskyblue">energy</b> from -80 to 0 dB of a full scale sine, <b style="color: orange">voicing</b>, the correlation of the period, from 0 to 1, and <b style="color: lime">voiced frames</b></p>
@@ -77,8 +79,8 @@ const f0_min = 50, f0_max = 500;
 /* the spectrogram and the spectrum show this many dB below the top set by the slider */
 const shown_dB = 80;
 const $ = id => document.getElementById(id);
-const canvases = { spec: $("spec"), pitch: $("pitch"), level: $("level"), inspect: $("inspect") };
-const heights = { spec: 320, pitch: 200, level: 100, inspect: 220 };
+const canvases = { spec: $("spec"), mix: $("mix"), pitch: $("pitch"), level: $("level"), inspect: $("inspect") };
+const heights = { spec: 320, mix: 120, pitch: 200, level: 100, inspect: 220 };
 let wasm, result, image, context, recording, playing;
 /* the visible frames, from first to first + span, the frame under the pointer and where playback starts */
 const view = { first: 0, span: 1, hover: -1, mark: 0 };
@@ -121,7 +123,11 @@ function analyze(samples) {
 		spec: new Uint8Array(buffer, wasm.spectrogram(), frames * bins).slice(),
 		nbands, centers: f32(wasm.band_centers(), nbands),
 		envelope: f32(wasm.envelope(), frames * nbands),
+		nmix: wasm.mix_band_count(), mix: f32(wasm.mix(), frames * wasm.mix_band_count()),
 	};
+	/* the edges of the mix bands in Hz, each of an equal share of the mel scale up to half the rate, as the module has them */
+	const mel = f => 2595 * Math.log10(1 + f / 700), imel = m => 700 * (Math.pow(10, m / 2595) - 1);
+	result.mix_edges = Array.from({ length: result.nmix + 1 }, (_, i) => imel(mel(rate / 2) * i / result.nmix));
 	let voiced = 0;
 	for (let t = 0; t < frames; ++t)
 		voiced += result.pitch[t] > 0;
@@ -267,6 +273,38 @@ function draw_spec() {
 	if ($("show-pitch").checked)
 		track(ctx, width, freq_y, "lime", 2);
 	for (let f = 500; f < fmax; f += 500)
+		label(ctx, f >= 1000 ? f / 1000 + " kHz" : f + " Hz", 4, freq_y(f) + 4);
+	markers(ctx, width, height);
+}
+
+/* the harmonic share from 0 to 1 as a color, from noise to harmonic */
+function share_color(share) {
+	const s = Math.min(Math.max(share, 0), 1);
+	return "rgb(" + Math.round(30 * (1 - s)) + ", " + Math.round(144 + 111 * s) + ", " + Math.round(255 * (1 - s)) + ")";
+}
+
+function draw_mix() {
+	const { ctx, width, height } = setup("mix");
+	if (!result)
+		return;
+	const fmax = Number($("fmax").value);
+	const freq_y = f => height * (1 - f / fmax);
+	const { pitch, mix, nmix, mix_edges } = result;
+	const { first, last, step } = visible(width);
+	const w = width / view.span * step;
+	for (let t = first; t <= last; t += step) {
+		if (!pitch[t])
+			continue;
+		const x = frame_x(t - step / 2, width);
+		for (let b = 0; b < nmix && mix_edges[b] < fmax; ++b) {
+			const y0 = freq_y(Math.min(mix_edges[b + 1], fmax)), y1 = freq_y(mix_edges[b]);
+			ctx.fillStyle = share_color(mix[t * nmix + b]);
+			ctx.fillRect(x, y0, w + 0.5, y1 - y0);
+		}
+	}
+	/* a label every 500 Hz or a multiple of it, at least 20 pixels apart */
+	const df = 500 * Math.ceil(20 * fmax / height / 500);
+	for (let f = df; f < fmax; f += df)
 		label(ctx, f >= 1000 ? f / 1000 + " kHz" : f + " Hz", 4, freq_y(f) + 4);
 	markers(ctx, width, height);
 }
@@ -441,7 +479,8 @@ function draw_inspect() {
 	}
 	$("readout").textContent = (t / 100).toFixed(2) + " s  " +
 		(f0 ? f0.toFixed(1) + " Hz " + note(f0) + ", " + hcount[t] + " harmonics" : "unvoiced") +
-		", voicing " + voicing[t].toFixed(2) + ", energy " + energy[t].toFixed(1) + " dB";
+		", voicing " + voicing[t].toFixed(2) + ", energy " + energy[t].toFixed(1) + " dB" +
+		(f0 ? "\nharmonic share from low to high: " + Array.from(result.mix.subarray(t * result.nmix, (t + 1) * result.nmix), m => m.toFixed(2)).join(" ") : "");
 }
 
 let pending = false;
@@ -452,6 +491,7 @@ function draw() {
 	requestAnimationFrame(() => {
 		pending = false;
 		draw_spec();
+		draw_mix();
 		draw_pitch();
 		draw_level();
 		draw_inspect();
@@ -472,7 +512,7 @@ function frame_at(event) {
 	return view.first + (event.clientX - rect.left) * view.span / rect.width;
 }
 
-for (const name of ["spec", "pitch", "level"]) {
+for (const name of ["spec", "mix", "pitch", "level"]) {
 	const canvas = canvases[name];
 	let drag = null;
 	canvas.addEventListener("pointerdown", event => {

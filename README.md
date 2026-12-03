@@ -66,7 +66,7 @@ sox input.ogg -c 1 -r 16000 -b 16 voice.wav
 ### The page
 
 Record from the microphone or open an audio file, which the browser resamples to 16000 Hz, up to 60 seconds.
-The views show the spectrogram with the harmonics, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
+The views show the spectrogram with the harmonics, the mix of harmonics and noise in each band of voiced frames, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.
 Play the original or the synthesis, with or without a monotone, which starts at the median pitch of the voice, as analyzed or coded with 500 to 4000 bits per second, and save either as WAV.
 Save the coded voice as a `.voice` file of just those bytes, and open such a file to hear and see what a decoder gets of it: the page synthesizes it and analyzes that synthesis in place of an original, so saving it coded again codes the coded voice once more.

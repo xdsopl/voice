@@ -46,8 +46,11 @@ README.md for usage and how it works.
 - `index.html`: the page. It records from the microphone or opens an audio
   file, resamples it to 16000 Hz with an `OfflineAudioContext`, runs the
   module, copies its results and draws the views: the spectrogram with the
-  harmonics, the pitch with all candidates, the energy and voicing, and the
-  spectrum of the frame under the pointer. It plays the original or the
+  harmonics, the mix of harmonics and noise of each band of voiced frames
+  on the scale of the spectrogram, the pitch with all candidates, the
+  energy and voicing, and the spectrum of the frame under the pointer, with
+  the mix of that frame in the readout. The page computes the edges of the
+  mix bands on the mel scale as the module does. It plays the original or the
   synthesis of the module, as analyzed or coded, which it asks for again
   when the monotone or the bitrate changes. It saves the coded bytes as a
   `.voice` file, and opens one by decoding it in the module and analyzing
