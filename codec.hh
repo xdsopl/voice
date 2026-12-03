@@ -321,7 +321,8 @@ struct Codec
 		ac_writer ac(&bits);
 		int quarter = std::max(int(4 * step + value(0.5)), 1);
 		step = value(quarter) / 4;
-		ac.put_number(voice.length, head_ctx);
+		// the frames of 10 ms, which mean the same at every rate, so the voice decodes at any of them
+		ac.put_number(frames, head_ctx);
 		ac.put_number(quarter, head_ctx);
 		// the voicing as alternating runs, starting with an unvoiced one, and the pitch of each voiced run
 		// as its first pitch and the changes after it
@@ -386,11 +387,12 @@ struct Codec
 	{
 		BitReader bits(data, std::min(bytes, bytes_max));
 		ac_reader ac(&bits);
-		int length = ac.get_number(head_ctx), quarter = ac.get_number(head_ctx);
-		if (length < 0 || length > voice_type::audio_max || quarter < 1)
+		int frames = ac.get_number(head_ctx), quarter = ac.get_number(head_ctx);
+		if (frames < 0 || frames > frames_max || quarter < 1)
 			return false;
 		value step = value(quarter) / 4;
-		int frames = length ? length / hop + 1 : 0, coefs = frames * bands;
+		// as long as the last frame reaches, up to the sample before the center of the next
+		int length = frames ? std::min(frames * hop - 1, int(voice_type::audio_max)) : 0, coefs = frames * bands;
 		voice->length = length;
 		voice->frames = frames;
 		int prev = 0, voiced = 0;

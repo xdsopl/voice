@@ -119,7 +119,8 @@ function resynthesize(monotone, bitrate) {
 			&& new Float32Array(wasm.memory.buffer, wasm.envelope(), envelope.length).every((v, i) => v == envelope[i])
 			&& new Float32Array(wasm.memory.buffer, wasm.mix(), mix.length).every((v, i) => v == mix[i]);
 		console.log("coded: " + bytes + " of " + capacity + " bytes, " + (kept ? "analysis kept" : "analysis changed"));
-		if (bytes > capacity || count != length || !kept)
+		// the decoder makes the voice as long as its last frame reaches
+		if (bytes > capacity || count < length || count >= frames * hop || !kept)
 			++failed;
 	} else {
 		count = wasm.synthesize(monotone);

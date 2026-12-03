@@ -255,7 +255,11 @@ so code must:
   harmonics themselves, 32 bands lose about 1 to 2 dB median, more on low
   voices, and 24 bands up to about 0.8 dB more.
 - The codec codes the whole recording at once, into at most as many bytes as
-  the bitrate allows over its length. The voicing goes as alternating runs
+  the bitrate allows over its length. It codes the number of frames, not of
+  samples: frames are 10 ms, the bands and the mix bands end at 8 kHz and the
+  pitch is in Hz at 44100 and 48000 Hz alike, so a voice coded at one of
+  them decodes to the same voice at the other. The decoder makes the voice as
+  long as its last frame reaches, up to 10 ms longer than the recording. The voicing goes as alternating runs
   of unvoiced and voiced frames, the pitch of each voiced run in quarters of
   a semitone, its first against the last of the run before, then its
   changes: about 160 to 210 bits per second of speech. Eighths of a semitone
