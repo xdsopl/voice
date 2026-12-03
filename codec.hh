@@ -374,6 +374,10 @@ struct Codec
 		inverse(temp, frames);
 		for (int i = 0; i < coefs; ++i)
 			voice->envelope[i] = temp[i] + level;
+		// the mix isn't coded: all harmonic when voiced
+		for (int t = 0; t < frames; ++t)
+			for (int b = 0; b < voice_type::mix_bands; ++b)
+				voice->mix[t * voice_type::mix_bands + b] = voice->pitch[t] > 0;
 		return true;
 	}
 };

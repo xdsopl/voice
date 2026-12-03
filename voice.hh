@@ -14,6 +14,7 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 #include "decibel.hh"
 #include "log2.hh"
 #include "biquad.hh"
+#include "sincos.hh"
 
 template <typename value, typename cmplx, int rate>
 struct Voice
@@ -46,6 +47,14 @@ struct Voice
 	// the smooth envelope of each frame: its density in bands of equal width on the mel scale, from 0 Hz to half the rate
 	static const int bands = 32;
 	static const int states = cand_max + 1;
+	// the mix of harmonics and noise of voiced frames, in bands of mix_group bands of the envelope each
+	static const int mix_group = 4;
+	static const int mix_bands = bands / mix_group;
+	// measured over 15 ms, shorter than the spectrum, so a moving pitch blurs the harmonics less
+	static const int mix_len = rate * 15 / 1000;
+	// and at the lag of the best correlation within this many per mille of the period
+	static const int mix_search = 10;
+	static const int mix_fft = pow2(mix_len);
 	// the spectrogram maps this many dB below a full scale sine to 0 .. 255
 	static constexpr value spec_range = 100;
 
@@ -70,6 +79,9 @@ struct Voice
 	DSP::FastFourierTransform<corr_fft, cmplx, 1> corr_bwd;
 	DSP::FastFourierTransform<spec_fft, cmplx, -1> spec_fwd;
 	DSP::Hann<value> hann;
+	DSP::FastFourierTransform<mix_fft, cmplx, -1> mix_fwd;
+	value mix_win[mix_len];
+	cmplx mtmp[mix_fft], mfreq0[mix_fft], mfreq1[mix_fft];
 	value win[spec_len], win_sum, win_pow;
 	cmplx tmp0[corr_fft], tmp1[corr_fft], tmp2[corr_fft];
 	cmplx stmp[spec_fft], sfreq[spec_fft];
@@ -106,6 +118,8 @@ struct Voice
 	// the smooth envelope of each frame in dB, on the scale of the spectrogram: what a bin of noise of that density shows,
 	// so a harmonic of amplitude A at pitch f0 counts as noise spread over f0 Hz around it
 	value envelope[frames_max * bands];
+	// the share of the power of each mix band that is harmonic, from 0 to 1, of voiced frames, zero when unvoiced
+	value mix[frames_max * mix_bands];
 
 	Voice() : length(0), frames(0)
 	{
@@ -120,6 +134,8 @@ struct Voice
 			band_edge[i] = imel(top * i / bands);
 		for (int i = 0; i < bands; ++i)
 			band_center[i] = imel(top * (i + value(0.5)) / bands);
+		for (int i = 0; i < mix_len; ++i)
+			mix_win[i] = hann(i + 1, mix_len + 2);
 	}
 	static value mel(value f)
 	{
@@ -146,6 +162,18 @@ struct Voice
 		value x = mel(f) * bands / mel(rate / 2) - value(0.5);
 		int i = std::min(std::max(int(x), 0), bands - 2);
 		return env[i] + (x - i) * (env[i + 1] - env[i]);
+	}
+	// the harmonic share of frame t at f Hz, linear on the mel scale between the centers of the mix bands
+	value mix_at(int t, value f) const
+	{
+		const value *m = mix + t * mix_bands;
+		value x = mel(f) * mix_bands / mel(rate / 2) - value(0.5);
+		if (x <= 0)
+			return m[0];
+		if (x >= mix_bands - 1)
+			return m[mix_bands - 1];
+		int i = int(x);
+		return m[i] + (x - i) * (m[i + 1] - m[i]);
 	}
 	value sample(int i)
 	{
@@ -253,6 +281,69 @@ struct Voice
 			value v = (dB(scale * power[i]) + spec_range) * (255 / spec_range);
 			row[i] = std::min(std::max(int(v + value(0.5)), 0), 255);
 		}
+	}
+	// the spectrum of mix_len samples from start on, shifted earlier by frac samples
+	void mix_spectrum(cmplx *out, int start, value frac)
+	{
+		for (int i = 0; i < mix_fft; ++i)
+			mtmp[i] = i < mix_len ? sample(start + i) * mix_win[i] : value(0);
+		mix_fwd(out, mtmp);
+		for (int i = 0; i < mix_fft / 2; ++i) {
+			value phase = DSP::Const<value>::TwoPi() * i * frac / mix_fft;
+			out[i] *= cmplx(DSP::cos(phase), DSP::sin(phase));
+		}
+	}
+	// the normalized correlation of the spectra of mix_spectrum() in the bins from lo to hi
+	value correlation(int lo, int hi)
+	{
+		value cross = 0, pow0 = 0, pow1 = 0;
+		for (int i = lo; i < hi; ++i) {
+			cross += mfreq0[i].real() * mfreq1[i].real() + mfreq0[i].imag() * mfreq1[i].imag();
+			pow0 += norm(mfreq0[i]);
+			pow1 += norm(mfreq1[i]);
+		}
+		return cross / std::sqrt(std::max(pow0 * pow1, value(1e-30)));
+	}
+	// the normalized correlation of the frame with itself a period later, in each mix band: for harmonics with noise
+	// of uncorrelated phase, the share of their power that is harmonic
+	void mixture(int t)
+	{
+		value *m = mix + t * mix_bands;
+		if (pitch[t] <= 0) {
+			for (int b = 0; b < mix_bands; ++b)
+				m[b] = 0;
+			return;
+		}
+		value lag = rate / pitch[t];
+		const value bin = value(rate) / mix_fft;
+		// the lag of the best correlation above about 1 kHz: a few cents off the pitch already turn the
+		// correlation of the higher harmonics, so even a harmonic synthesis read as half noise at the top
+		value best_lag = lag, best = -2;
+		for (int k = -mix_search; k <= mix_search; ++k) {
+			value l = lag * (1 + value(0.001) * k);
+			int whole = int(l + value(0.5));
+			int start = int(t * hop - l / 2 - mix_len / 2 + value(0.5));
+			mix_spectrum(mfreq0, start, 0);
+			mix_spectrum(mfreq1, start + whole, l - whole);
+			value c = correlation(int(band_edge[3 * mix_group] / bin + value(0.5)), mix_fft / 2);
+			if (c > best) {
+				best = c;
+				best_lag = l;
+			}
+		}
+		lag = best_lag;
+		int whole = int(lag + value(0.5));
+		int start = int(t * hop - lag / 2 - mix_len / 2 + value(0.5));
+		mix_spectrum(mfreq0, start, 0);
+		mix_spectrum(mfreq1, start + whole, lag - whole);
+		for (int b = 0; b < mix_bands; ++b) {
+			int lo = std::max(int(band_edge[b * mix_group] / bin + value(0.5)), 1);
+			int hi = std::min(int(band_edge[(b + 1) * mix_group] / bin + value(0.5)), mix_fft / 2);
+			m[b] = std::min(std::max(correlation(lo, hi), value(0)), value(1));
+		}
+		// the lowest band, with the fundamental of most voices, stays harmonic: with noise there, the pitch search
+		// found the octave below in the synthesis of a female voice
+		m[0] = 1;
 	}
 	// the energy of the frame, a full scale sine has a mean square of a half
 	void measure(int t)
@@ -442,6 +533,7 @@ struct Voice
 			spectrum(t);
 			harmonize(t);
 			smooth(t);
+			mixture(t);
 		}
 		return frames;
 	}

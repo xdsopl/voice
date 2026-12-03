@@ -73,10 +73,14 @@ struct Synth
 			return;
 		}
 		value density = voice.density(f);
-		for (int k = 0; k < count; ++k)
-			amp[k] = amplitude(voice.envelope_at(t, (k + 1) * f) - density);
+		for (int k = 0; k < count; ++k) {
+			// the noise() of the frame adds the rest of the power
+			value share = voice.mix_at(t, (k + 1) * f);
+			amp[k] = std::sqrt(share) * amplitude(voice.envelope_at(t, (k + 1) * f) - density);
+		}
 	}
-	// noise with the smooth envelope of frame t, overlap added around its center
+	// noise with the smooth envelope of frame t, overlap added around its center, of voiced frames only the share
+	// of the power that isn't harmonic
 	void noise(const voice_type &voice, int t)
 	{
 		const value bin = value(rate) / spec_fft;
@@ -84,8 +88,9 @@ struct Synth
 		value power = 0;
 		for (int i = 1; i < bins; ++i) {
 			value dB = voice.envelope_at(t, i * bin);
-			power += DSP::exp10(dB / 10);
-			value mag = amplitude(dB);
+			value share = voice.pitch[t] > 0 ? 1 - voice.mix_at(t, i * bin) : 1;
+			power += share * DSP::exp10(dB / 10);
+			value mag = std::sqrt(share) * amplitude(dB);
 			value phase = DSP::Const<value>::TwoPi() * uniform();
 			fdom[i] = cmplx(mag * DSP::cos(phase), mag * DSP::sin(phase));
 			fdom[spec_fft - i] = conj(fdom[i]);
@@ -153,8 +158,7 @@ struct Synth
 			audio[n] = 0;
 		cmplx phasor(1, 0);
 		for (int t = 0; t < voice.frames; ++t) {
-			if (voice.pitch[t] <= 0)
-				noise(voice, t);
+			noise(voice, t);
 			phasor = harmonics(voice, t, monotone, phasor);
 		}
 		return length;

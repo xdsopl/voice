@@ -16,13 +16,15 @@ README.md for usage and how it works.
   candidates of each frame in `candidates()`, the energy in `measure()`, the
   power spectrum in `spectrum()` and its row of the spectrogram in `paint()`,
   then the pitch track over the whole recording in `track()`, the
-  harmonic amplitudes of the voiced frames in `harmonize()` and the smooth
-  envelope of every frame in `smooth()`.
+  harmonic amplitudes of the voiced frames in `harmonize()`, the smooth
+  envelope of every frame in `smooth()` and the mix of harmonics and noise
+  of the voiced frames in `mixture()`.
 - `synth.hh`: the `Synth` struct, which rebuilds the audio from a `Voice` in
   `synthesize()`: the harmonics from one frame center to the next in
   `harmonics()`, with their amplitudes for the pitch to synthesize from the
-  smooth envelope in `envelope()`, and noise with the smooth envelope for
-  unvoiced frames in `noise()`.
+  smooth envelope and the mix in `envelope()`, and noise with the smooth
+  envelope in `noise()`, all of it for unvoiced frames and the rest of the
+  mix for voiced ones.
 - `codec.hh`: the `Codec` struct, which codes the voicing, the pitch and the
   smooth envelope of a `Voice` into its `data` in `encode()`, the
   coefficients of the envelope in bit planes, and gets them back into a
@@ -206,8 +208,8 @@ so code must:
 - The spectrogram is stored as bytes, 0 to 255 for `spec_range` dB below a
   full scale sine and up, a byte per bin and frame, so the page can redraw it
   quickly at any level.
-- The synthesis uses only the pitch and the smooth envelope of each frame, the
-  parameters a codec would send, so it hears what a codec of them could at
+- The synthesis uses only the pitch, the smooth envelope and the mix of each
+  frame, the parameters a codec would send, so it hears what a codec of them could at
   best. The harmonics, the energy and the spectrogram are for the views and
   for measuring the envelope.
 - The envelope has `bands` values per frame, 32, at the centers of bands of
@@ -285,9 +287,35 @@ so code must:
   synthesis as analyzed, measured as for the envelope, at 2000 bits per second
   about 0.3 to 0.4 dB, and at 800 about 1.1 to 1.6 dB. A floor under the
   envelope, against the bits spent on silence, took the quiet frames with it.
-- Voicing is all or nothing per frame: voiced frames get only harmonics and
-  unvoiced ones only noise, so breathy and fricative parts of voiced sounds
-  are missing.
+- Voiced frames have a mix of harmonics and noise in `mix_bands` bands, 8,
+  each of four bands of the envelope: the share of the power that is
+  harmonic, as in MELP. `mixture()` measures it as the normalized
+  correlation of 15 ms with the same 15 ms a period later, from the cross
+  spectrum of the two, the second shifted by the fraction of a sample, in
+  the bins of each band: for harmonics plus noise of random phase, that is
+  the share of the harmonics. The lag is the one of the best correlation
+  above about 1 kHz within 1% of the period: at the tracked period, a few
+  cents off turned the correlation of the higher harmonics, and the
+  harmonic synthesis read as about 0.7 harmonic above 4 kHz, now about 0.9.
+  With 40 ms, a moving pitch blurred them more. The lowest band, up to
+  about 260 Hz at 16000 Hz, stays harmonic: with noise there, analyzing the
+  synthesis of a female voice found the octave below. Unvoiced frames are
+  all noise, as before.
+- The synthesis scales each harmonic by the square root of the mix at its
+  frequency, linear on the mel scale between the centers of the mix bands,
+  and adds noise with the rest of the power of the envelope, as for
+  unvoiced frames. The mix of the synthesis analyzed again follows that of
+  the original within a few hundredths in most bands, where the harmonic
+  synthesis read as 0.9 and more throughout; real voices fall from about 1
+  below 1 kHz to 0.1 to 0.4 above 4 kHz. The spectra of the synthesis
+  without smoothing, which see the noise between the harmonics, get 0.3
+  to 0.5 dB closer to the original, except for a low male voice, 0.3 dB
+  further. Smoothed over 140 Hz, they get a few tenths further on most
+  voices, as two spectra of noise differ by chance where the harmonic
+  synthesis had none, so don't judge noise with that. The pitch and voicing
+  of the synthesis analyzed again stay as they were.
+- The codec doesn't code the mix yet: the decoder makes voiced frames all
+  harmonic.
 - The harmonics all derive from one phasor at the pitch, kept on the unit
   circle, times a fixed random phase per harmonic, so they stay coherent, a
   change of pitch can't break the phase, and the waveform doesn't peak as a
