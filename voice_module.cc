@@ -5,11 +5,13 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 */
 
 #include "voice.hh"
+#include "synth.hh"
 
 typedef float value;
 typedef DSP::Complex<value> cmplx;
 typedef Voice<value, cmplx, RATE> voice_type;
 static voice_type voice;
+static Synth<value, cmplx, RATE> synth;
 
 /* the buffers are returned as addresses into the memory of the module, for typed arrays on memory.buffer */
 extern "C" {
@@ -73,5 +75,13 @@ float *harmonics() { return voice.harmonics; }
 /* bin_count() per frame */
 __attribute__((visibility("default")))
 unsigned char *spectrogram() { return voice.spectrogram; }
+
+/* synthesize from the latest analysis, with all voiced frames at monotone Hz, or as analyzed when monotone is zero,
+   returns the number of samples in synthesis() */
+__attribute__((visibility("default")))
+int synthesize(float monotone) { return synth.synthesize(voice, monotone); }
+
+__attribute__((visibility("default")))
+float *synthesis() { return synth.audio; }
 
 }

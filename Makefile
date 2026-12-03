@@ -12,14 +12,14 @@ QUIRKS = quirks/algorithm quirks/cassert quirks/cmath quirks/cstdint quirks/cstd
 
 all: analyze wasm
 
-analyze: analyze.cc voice.hh
+analyze: analyze.cc voice.hh synth.hh
 	$(CXX) $(CXXFLAGS) $< -o $@
 
 .PHONY: wasm
 
 wasm: voice_16000.wasm
 
-voice_%.wasm: voice_module.cc voice.hh $(QUIRKS)
+voice_%.wasm: voice_module.cc voice.hh synth.hh $(QUIRKS)
 	$(WASMCXX) $(WASMFLAGS) $(WASMLDFLAGS) -DRATE=$* -o $@ $<
 
 .PHONY: check

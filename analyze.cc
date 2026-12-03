@@ -6,12 +6,14 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 
 #include <iostream>
 #include <iomanip>
+#include <cstdlib>
 #include "voice.hh"
+#include "synth.hh"
 #include "wav.hh"
 #include "pcm.hh"
 
 template <typename value, typename cmplx, int rate>
-int analyze(DSP::ReadPCM<value> *pcm)
+int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone)
 {
 	typedef Voice<value, cmplx, rate> voice_type;
 	auto *voice = new voice_type();
@@ -45,17 +47,27 @@ int analyze(DSP::ReadPCM<value> *pcm)
 			<< " " << voice->harm_count[t] << std::endl;
 	}
 	std::cerr << "frames: " << frames << ", voiced: " << voiced << std::endl;
+	if (output_name) {
+		auto *synth = new Synth<value, cmplx, rate>();
+		synth->synthesize(*voice, monotone);
+		DSP::WriteWAV<value> output_file(output_name, rate, 32, 1);
+		output_file.write(synth->audio, synth->length);
+		delete synth;
+	}
 	delete voice;
 	return 0;
 }
 
 int main(int argc, char **argv)
 {
-	if (argc != 2) {
-		std::cerr << "usage: " << argv[0] << " INPUT.wav" << std::endl;
+	if (argc < 2 || argc > 4) {
+		std::cerr << "usage: " << argv[0] << " INPUT.wav [OUTPUT.wav [MONOTONE]]" << std::endl;
 		std::cerr << "prints a line per 10 ms: seconds, pitch in Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics" << std::endl;
+		std::cerr << "and writes the synthesis to OUTPUT.wav, with all voiced frames at MONOTONE Hz if given" << std::endl;
 		return 1;
 	}
+	const char *output_name = argc > 2 ? argv[2] : nullptr;
+	float monotone = argc > 3 ? std::atof(argv[3]) : 0;
 	const char *input_name = argv[1];
 	if (input_name[0] == '-' && input_name[1] == 0)
 		input_name = "/dev/stdin";
@@ -68,9 +80,9 @@ int main(int argc, char **argv)
 	typedef DSP::Complex<value> cmplx;
 	switch (input_file.rate()) {
 	case 8000:
-		return analyze<value, cmplx, 8000>(&input_file);
+		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone);
 	case 16000:
-		return analyze<value, cmplx, 16000>(&input_file);
+		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone);
 	}
 	std::cerr << "Unsupported sample rate " << input_file.rate() << ", only 8000 and 16000 Hz." << std::endl;
 	return 1;

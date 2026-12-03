@@ -1,5 +1,5 @@
 /*
-Checks the module against a synthetic voice of known pitch and against the native analyze
+Checks the module against a synthetic voice of known pitch, against the native analyze and its synthesis analyzed again
 
 Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 */
@@ -101,6 +101,47 @@ for (let t = 0; t < frames; ++t)
 console.log("native: " + native.length + " frames, " + differ + " differ from the module");
 if (native.length != frames || differ > frames / 100)
 	++failed;
+
+/* the synthesis analyzed again: as analyzed, it has to give the same pitch and energy, and with a monotone, only that pitch */
+const energy = new Float32Array(wasm.memory.buffer, wasm.energy(), frames).slice();
+function resynthesize(monotone) {
+	const count = wasm.synthesize(monotone);
+	const audio = new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).slice();
+	new Float32Array(wasm.memory.buffer, wasm.audio(), count).set(audio);
+	const again = wasm.analyze(count);
+	return {
+		frames: again,
+		pitch: new Float32Array(wasm.memory.buffer, wasm.pitch(), again).slice(),
+		energy: new Float32Array(wasm.memory.buffer, wasm.energy(), again).slice(),
+	};
+}
+for (const monotone of [0, 120]) {
+	const again = resynthesize(monotone);
+	let both = 0, flipped = 0, off = 0, louder = [];
+	for (let t = 0; t < frames; ++t) {
+		/* skip where the analysis changes voicing nearby, and the pause with hum: the synthesis turns the hum into noise
+		   with the spectrum the analysis saw, whose skirt above 100 Hz the pitch search takes for a weak voice */
+		if ([-4, 4].some(d => (pitch[Math.min(Math.max(t + d, 0), frames - 1)] > 0) != (pitch[t] > 0)))
+			continue;
+		if (t * hop >= 1.5 * rate && t * hop < 2 * rate)
+			continue;
+		if ((pitch[t] > 0) != (again.pitch[t] > 0)) {
+			++flipped;
+			continue;
+		}
+		if (!pitch[t])
+			continue;
+		++both;
+		louder.push(again.energy[t] - energy[t]);
+		if (Math.abs(Math.log2(again.pitch[t] / (monotone || pitch[t]))) * 1200 > 50)
+			++off;
+	}
+	louder.sort((a, b) => a - b);
+	const median = louder[louder.length >> 1];
+	console.log("synthesis" + (monotone ? " at " + monotone + " Hz" : "") + ": " + again.frames + " frames, " + flipped + " changed voicing, " + off + " of " + both + " voiced off by more than 50 cents, energy " + median.toFixed(1) + " dB off");
+	if (again.frames != frames || flipped > frames / 50 || off || Math.abs(median) > 1)
+		++failed;
+}
 
 if (failed) {
 	console.log("check failed");
