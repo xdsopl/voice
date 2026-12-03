@@ -54,7 +54,12 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, i
 			return 1;
 		}
 	} else if (output_name && bitrate > 0) {
-		// the synthesis from what a decoder gets from bitrate bits per second, at most
+		// the synthesis from what a decoder gets from bitrate bits per second, at most, coded at the monotone if given,
+		// which leaves the bits of the pitch to the envelope
+		if (monotone > 0)
+			for (int t = 0; t < frames; ++t)
+				if (voice->pitch[t] > 0)
+					voice->pitch[t] = monotone;
 		auto *codec = new Codec<value, cmplx, rate>();
 		int capacity = int((long long)bitrate * length / rate / 8);
 		int bytes = codec->encode(*voice, value(0.25), capacity);

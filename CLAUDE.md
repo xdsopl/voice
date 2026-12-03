@@ -40,7 +40,7 @@ README.md for usage and how it works.
   Given an output file and optionally a monotone in Hz, it also writes the
   synthesis as a 32 bit float WAV, and given a bitrate after the monotone,
   the synthesis from the voice coded into that many bits per second, at
-  16000 Hz or more.
+  16000 Hz or more, coded at the monotone when there is one.
 - `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice`, a
   `Synth` and a `Codec`, and the stand-ins for standard headers it is built with, copied
   from ROBUSTO (see "WebAssembly module").
@@ -52,8 +52,9 @@ README.md for usage and how it works.
   energy and voicing, and the spectrum of the frame under the pointer, with
   the mix of that frame in the readout. The page computes the edges of the
   mix bands on the mel scale up to `band_limit()` as the module does. It plays the original or the
-  synthesis of the module, as analyzed or coded, which it asks for again
-  when the monotone or the bitrate changes. It saves the coded bytes as a
+  synthesis of the module, as analyzed or coded, coded at the monotone when
+  it is on, which it asks for again when the monotone or the bitrate
+  changes. It saves the coded bytes as a
   `.voice` file, and opens one by decoding it in the module and analyzing
   the synthesis of what it decoded in place of an original.
 - `check.mjs`: the Node.js check of the module and the native program (see
@@ -91,15 +92,17 @@ cents or any frame of noise or hum is voiced. It also writes the samples as a
 float WAV for the native `analyze` and fails if more than 1% of the frames
 differ between the two, by voicing or by more than 1% of the pitch. With
 `KEEP_WAV=name.wav` it keeps that WAV. Then it analyzes the synthesis of the
-module, as analyzed, at a monotone of 120 Hz and coded with 1000 bits per
-second, and fails if the coded voice takes more bytes than that, if decoding
+module, as analyzed, at a monotone of 120 Hz, coded with 1000 bits per
+second, and both, and fails if the coded voice takes more bytes than its
+bitrate allows, if decoding
 it for the synthesis changes the analysis, if more than 2% of
 the frames change voicing, any voiced frame is off by more than 50 cents from
 the analyzed pitch or the monotone, or the median energy of the voiced frames
 moved by more than 1 dB. It skips the frames near a change of voicing and the
 pause with hum there: the synthesis turns the hum into noise with the
 spectrum the analysis saw, whose skirt above 100 Hz the pitch search takes
-for a weak voice. Last, it fails if decoding the coded bytes alone, as the
+for a weak voice. Last, it fails if all of the voice coded at the monotone takes
+no fewer bytes than as analyzed, or if decoding the coded bytes alone, as the
 page does for a `.voice` file, synthesizes other samples than decoding them
 next to the analysis they came from, or if the start of a WAV file decodes.
 
@@ -437,6 +440,13 @@ so code must:
   number of frames or -1, and copies what it needs with `slice()`, so the
   next analysis can't change what it shows. `synthesize(monotone)` works on
   the latest analysis and returns the number of samples in `synthesis()`.
+  `encode(bitrate, monotone)` codes it with the voiced frames at the
+  monotone, unless that is zero, and leaves the analysis as it was. A pitch
+  that doesn't move costs next to nothing, so a monotone needs no feature of
+  the format nor the decoder: on speech it saves 100 to 165 bits per second
+  for the envelope, which gets the spectra 0.5 to 1.5 dB closer to the
+  monotone synthesis at 500 bits per second, 0.2 to 0.7 dB at 800 and about
+  0.1 dB at 2000, against coding the pitch and synthesizing the monotone.
   The page keeps the analysis of one module at a time and switches modules
   only once it has the samples for the next, so a failed open keeps the
   analysis it had with the module that made it.

@@ -616,7 +616,7 @@ function synthesis() {
 	if (!result.synthesis || result.synthesis.monotone != monotone || result.synthesis.bits != bits) {
 		let length, bytes = 0;
 		if (bits) {
-			bytes = wasm.encode(bits);
+			bytes = wasm.encode(bits, monotone);
 			length = wasm.synthesize_coded(monotone, bytes);
 		} else {
 			length = wasm.synthesize(monotone);
@@ -852,14 +852,15 @@ $("save").addEventListener("click", () => {
 	if (result)
 		save_wav(result.samples, "voice.wav");
 });
-/* the bytes of the voice coded at the bitrate, as the decoder reads them */
+/* the bytes of the voice coded at the bitrate, at the monotone when it is on, as the decoder reads them */
 $("save-coded").addEventListener("click", () => {
 	if (!result)
 		return;
-	const bits = bitrate(), bytes = wasm.encode(bits);
+	const monotone = $("monotone").checked ? Number($("monotone-pitch").value) : 0;
+	const bits = bitrate(), bytes = wasm.encode(bits, monotone);
 	const link = document.createElement("a");
 	link.href = URL.createObjectURL(new Blob([new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).slice()], { type: "application/octet-stream" }));
-	link.download = "voice_" + bits + ".voice";
+	link.download = "voice_" + bits + (monotone ? "_monotone" : "") + ".voice";
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });

@@ -111,12 +111,24 @@ int synthesize(float monotone) { return synth.synthesize(voice, monotone); }
 __attribute__((visibility("default")))
 float *synthesis() { return synth.audio; }
 
-/* code the latest analysis with at most bitrate bits per second, returns the number of bytes in coded() */
+/* code the latest analysis with at most bitrate bits per second, with all voiced frames at monotone Hz, or as analyzed
+   when monotone is zero: a pitch that doesn't move costs next to nothing and leaves its bits to the envelope,
+   returns the number of bytes in coded(), the analysis stays as it was */
 __attribute__((visibility("default")))
-int encode(int bitrate)
+int encode(int bitrate, float monotone)
 {
 	int capacity = int((long long)bitrate * voice.length / RATE / 8);
-	return codec.encode(voice, 0.25f, capacity);
+	if (monotone <= 0)
+		return codec.encode(voice, 0.25f, capacity);
+	for (int t = 0; t < voice.frames; ++t) {
+		kept_pitch[t] = voice.pitch[t];
+		if (voice.pitch[t] > 0)
+			voice.pitch[t] = monotone;
+	}
+	int bytes = codec.encode(voice, 0.25f, capacity);
+	for (int t = 0; t < voice.frames; ++t)
+		voice.pitch[t] = kept_pitch[t];
+	return bytes;
 }
 
 __attribute__((visibility("default")))
