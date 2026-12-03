@@ -1,3 +1,4 @@
 *.cc linguist-language=cpp
 *.hh linguist-language=cpp
 *.wasm binary
+*.voice binary

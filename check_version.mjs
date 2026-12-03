@@ -31,6 +31,11 @@ for (const name of page_files)
 const page = new TextDecoder().decode(await disk("index.html"));
 for (const match of page.matchAll(/(?:fetch|import)\(\s*"\.?\/?([^"]+)"\s*\)/g))
 	check("page loads listed " + match[1], page_files.includes(match[1]), true);
+/* and the examples it offers */
+const examples = [...page.matchAll(/<option value="(examples\/[^"]+)"/g)].map(match => match[1]);
+check("page offers examples", examples.length > 0, true);
+for (const name of examples)
+	check("files with the example " + name, page_files.includes(name), true);
 /* and the module of each of its rates */
 const rates = page.match(/const rates = \[([0-9, ]+)\];/);
 check("page names its rates", !!rates, true);

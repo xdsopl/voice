@@ -55,8 +55,17 @@ README.md for usage and how it works.
   synthesis of the module, as analyzed or coded, coded at the monotone when
   it is on, which it asks for again when the monotone or the bitrate
   changes. It saves the coded bytes as a
-  `.voice` file, and opens one by decoding it in the module and analyzing
-  the synthesis of what it decoded in place of an original.
+  `.voice` file, and opens one, or one of `examples/`, by decoding it in the
+  module and analyzing the synthesis of what it decoded in place of an
+  original.
+- `examples/`: two recordings of the author, as Rick and as a robot, at
+  16000 Hz, coded at 1200 bits per second by `encode(1200, 0)` of
+  `voice_16000.wasm`, as the page saves them. The page offers them, opens
+  with the first, and
+  `check.mjs` decodes them with each module. They were coded once and stay as
+  they are: as the format is frozen, they must decode however the analysis
+  or the encoder changes. Don't recode them, and don't commit the
+  recordings.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
 - `voice_16000.wasm`, `voice_44100.wasm`, `voice_48000.wasm`: the modules as GitHub Pages
@@ -102,7 +111,8 @@ moved by more than 1 dB. It skips the frames near a change of voicing and the
 pause with hum there: the synthesis turns the hum into noise with the
 spectrum the analysis saw, whose skirt above 100 Hz the pitch search takes
 for a weak voice. Last, it fails if all of the voice coded at the monotone takes
-no fewer bytes than as analyzed, or if decoding the coded bytes alone, as the
+no fewer bytes than as analyzed, if an example of `examples/` doesn't decode
+to a voice, or if decoding the coded bytes alone, as the
 page does for a `.voice` file, synthesizes other samples than decoding them
 next to the analysis they came from, or if the start of a WAV file decodes.
 
@@ -137,7 +147,8 @@ lives in `version.js` itself. A file the page loads has to be listed there,
 or the fingerprint misses it. `make version` or `node version.mjs` prints the
 fingerprint of a checkout, of the files as they are, without building the module, `node version.mjs 3f9a1c2b` the commits that have it, and
 `check_version.mjs`, run by `make check`, checks the list against what the
-page loads and that the page and the checkout agree. The maintainer rebuilds
+page loads, its modules and the examples it offers, and that the page and
+the checkout agree. The maintainer rebuilds
 and commits the module: don't commit it, even if a build changes it.
 
 Everything is compiled with `-std=c++17 -O3 -ffast-math -fno-exceptions -fno-rtti`,

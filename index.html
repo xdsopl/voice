@@ -29,6 +29,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <button id="stop" disabled>stop</button>
 <label>open audio <input type="file" id="file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a,.webm"></label>
 <label>open coded <input type="file" id="coded-file" accept=".voice"></label>
+<label style="white-space: nowrap">example <select id="example"><option value="">none</option><option value="examples/rick_1200.voice">rick, 1200 bit/s</option><option value="examples/roboto_1200.voice">robot, 1200 bit/s</option></select></label>
 </p>
 <p>
 <button id="play" disabled>play original</button>
@@ -731,13 +732,10 @@ $("file").addEventListener("change", async event => {
 });
 
 /* a coded voice: what the decoder gets of it, synthesized, takes the place of the original, analyzed like any audio */
-$("coded-file").addEventListener("change", async event => {
-	const file = event.target.files[0];
-	if (!file)
-		return;
+async function open_coded(name, read) {
 	stop_playing();
 	try {
-		const data = new Uint8Array(await file.arrayBuffer());
+		const data = new Uint8Array(await read());
 		const bytes = Math.min(data.length, wasm.coded_max());
 		new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(data.subarray(0, bytes));
 		const length = wasm.decode(bytes);
@@ -747,8 +745,28 @@ $("coded-file").addEventListener("change", async event => {
 		analyze(samples);
 		status("decoded " + bytes + " bytes, " + Math.round(8 * bytes * rate / Math.max(length, 1)) + " bit/s, " + $("status").textContent);
 	} catch (error) {
-		status("couldn't open " + file.name + ": " + error.message, true);
+		status("couldn't open " + name + ": " + error.message, true);
 	}
+}
+$("coded-file").addEventListener("change", async event => {
+	const file = event.target.files[0];
+	if (file)
+		await open_coded(file.name, () => file.arrayBuffer());
+	event.target.value = "";
+});
+/* the examples that come with the page, coded from recordings of the author */
+function open_example(name) {
+	return open_coded(name, async () => {
+		const response = await fetch(name);
+		if (!response.ok)
+			throw new Error(response.status + " " + response.statusText);
+		return response.arrayBuffer();
+	});
+}
+$("example").addEventListener("change", async event => {
+	const name = event.target.value;
+	if (name)
+		await open_example(name);
 	event.target.value = "";
 });
 
@@ -910,9 +928,13 @@ show_top();
 show_monotone();
 show_bitrate();
 
-load(rate).then(() => {
+/* the page opens with the first example, until a voice of one's own replaces it */
+const first_example = "examples/rick_1200.voice";
+load(rate).then(async () => {
 	status("ready: record your voice or open an audio file");
 	draw();
+	if (!result)
+		await open_example(first_example);
 }).catch(error => status("couldn't load the module: " + error.message, true));
 
 /* which version runs, from its files */
