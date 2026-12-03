@@ -1,0 +1,201 @@
+# CLAUDE.md
+
+VOICE, a C++17 voice analyzer: it analyzes a whole recording the way a
+harmonic speech codec sees it, with the pitch, the voicing, the energy and the
+amplitude of each harmonic every 10 ms, and shows them over a spectrogram in
+the browser. There is no quantization and no compression yet: this is the
+analysis front end, for looking at voices and for later experiments with
+harmonic synthesis and coding. See README.md for usage and how it works.
+
+## Layout
+
+- `voice.hh`: the `Voice` struct, templated on value, complex and sample rate,
+  which does all of the analysis in `analyze()`: a high pass, the pitch
+  candidates of each frame in `candidates()`, the energy in `measure()`, the
+  power spectrum in `spectrum()` and its row of the spectrogram in `paint()`,
+  then the pitch track over the whole recording in `track()`, and the
+  harmonic amplitudes of the voiced frames in `harmonize()`.
+- `analyze.cc`: the native program, which reads a WAV file at 8000 or
+  16000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
+  Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics.
+- `voice_module.cc`, `quirks/`: the WebAssembly module and the stand-ins for
+  standard headers it is built with, copied from ROBUSTO (see "WebAssembly
+  module").
+- `index.html`: the page. It records from the microphone or opens an audio
+  file, resamples it to 16000 Hz with an `OfflineAudioContext`, runs the
+  module, copies its results and draws the views: the spectrogram with the
+  harmonics, the pitch with all candidates, the energy and voicing, and the
+  spectrum of the frame under the pointer.
+- `check.mjs`: the Node.js check of the module and the native program (see
+  "Building and testing").
+- `voice_16000.wasm`: the module as GitHub Pages serves it.
+
+The only dependency is [aicodix/dsp](https://github.com/aicodix/dsp), a sibling
+checkout found by `-I../dsp`, for the FFT, the windows, the biquads,
+`decibel()`, `log2()` and the WAV reader. Don't copy code from it, include it.
+What the analyzer needs and `dsp` lacks, such as another math function, goes
+into `dsp`.
+
+## Building and testing
+
+```
+make
+make check
+```
+
+`make` builds the native `analyze` and the module. The default compiler is
+`clang++ -stdlib=libc++ -march=native`. If libc++ is not installed, build with
+`make CXX="g++ -march=native"`. Run `make clean` to remove the native binary.
+
+`make check` runs `check.mjs`: it synthesizes three seconds of a voice of known
+pitch, a sum of harmonics with a formant, gliding from 80 to 320 Hz, then a
+pause of noise with 60 Hz hum, then a steady 150 Hz, and analyzes it with the
+module. It skips the frames near the edges of the voiced stretches and fails
+if more than 2% of the voiced frames are missed, any is off by more than 50
+cents or any frame of noise or hum is voiced. It also writes the samples as a
+float WAV for the native `analyze` and fails if more than 1% of the frames
+differ between the two, by voicing or by more than 1% of the pitch. With
+`KEEP_WAV=name.wav` it keeps that WAV.
+
+The synthetic voice is easy. Also check a change on real speech of several
+voices, low and high, and with noise and hum: run `analyze` on WAV files at
+16000 Hz before and after, compare the pitch and voicing line by line, and
+look at the frames that changed. The page shows why a frame went wrong: the
+candidates the tracker had and the one it took. Recordings used for testing,
+such as LibriSpeech, stay out of the repository.
+
+To try `index.html`, run `make webserver`, which builds the module and serves
+the repository on http://127.0.0.1:8080/ only. Any other static web server
+works too, as long as it sends `.wasm` as `application/wasm`. A headless
+Chromium with Playwright can load the page, open a file with
+`setInputFiles('#file', ...)` and take a screenshot, but it can't test the
+microphone.
+
+GitHub Pages serves the root of the repository as it is, on
+https://xdsopl.github.io/voice/, without a build step: the page and the
+module, which is committed for that. Every push of them changes the public
+page. The maintainer rebuilds and commits the module: don't commit it, even if
+a build changes it.
+
+Everything is compiled with `-std=c++17 -O3 -ffast-math -fno-exceptions -fno-rtti`,
+so code must:
+
+- not use exceptions or RTTI;
+- stay correct under `-ffast-math`. Don't rely on signed zeros, NaN or infinity
+  checks, or a strict order of floating-point operations. Guard divisions and
+  logarithms that can approach zero, such as the correlation of silence or the
+  power of an empty bin, as `candidates()` and `dB()` do.
+
+## Code style
+
+- Every file starts with a short C comment block: a one-line description,
+  a blank line, then `Copyright <year> Ahmet Inan <xdsopl@gmail.com>`.
+- Headers use `#pragma once`. Code lives in the global namespace and refers to
+  the library as `DSP::`.
+- Indent with tabs and use K&R braces. Keep the code compact and avoid
+  unnecessary abstraction.
+- Sizes are fixed at compile time with fixed-size member arrays. Avoid heap
+  allocation in the analysis: the native program allocates the one `Voice`
+  with `new`, the module has it as a static.
+- Comments say what a value means and its unit, such as "dB of a full scale
+  sine" or "in Hz, zero when unvoiced", as the members of `Voice` do.
+- The page is plain JavaScript without a framework or a build step, with tabs
+  and the same compact style, a dark theme and canvases drawn by hand.
+
+## Design decisions
+
+- One frame every 10 ms, `hop = rate / 100`, centered on sample `t * hop`.
+  Samples outside the recording read as zero. A recording is at most 60
+  seconds, `audio_max`, which sizes all buffers.
+- All of the analysis runs on the whole recording at once, not as a stream,
+  so the pitch tracker can look at all frames before it decides any of them.
+  Keep it that way: the whole recording is what later coding is meant to
+  exploit.
+- The page analyzes at 16000 Hz only, as the browser resamples for free and a
+  voice needs no more. `Voice` takes the rate as a template parameter, and the
+  native program also supports 8000 Hz, as narrow band codecs use. A rate must
+  be a multiple of 100 Hz. Window and FFT lengths follow from the rate and are
+  powers of two.
+- The pitch search covers 50 to 500 Hz. The normalized cross correlation
+  compares 25 ms with the same 25 ms up to 20 ms later, via FFTs of the
+  next power of two, with the energies of both slid along the lags. Peaks of
+  at least 0.3 become candidates, at most eight per frame sorted by
+  correlation, refined by a parabola through the peak and its neighbours.
+- The correlation runs on `filtered`, a copy without what is below 100 Hz, from
+  an eighth order Butterworth high pass. Mains hum, 50 or 60 Hz without many
+  harmonics, otherwise correlates like a voice: a fourth order filter still
+  voiced the pause with hum in `check.mjs`. The harmonics above 100 Hz still
+  show the period of voices down to 50 Hz. Everything else uses `audio`,
+  which only loses DC and rumble below about 20 Hz.
+- `track()` is dynamic programming over all frames, with state zero
+  unvoiced and state one plus i candidate i. Its costs are in units of the
+  correlation: a voiced frame costs one minus its correlation, weighted to
+  favour shorter lags by up to `lag_weight` against doubling the period, an
+  unvoiced frame costs `unvoiced_bias` plus the best correlation of its frame,
+  a change of pitch costs `octave_cost` per octave, starting or ending a
+  voiced stretch costs `voicing_cost`, and voicing a frame more than
+  `silence_dB` below the loudest frame costs `silence_cost` more. These were
+  set by hand on a few voices. When tuning them, check low and high voices and
+  noise, not only the clip that showed the problem.
+- The spectrum takes 40 ms with a Hann window, zero padded to the next power
+  of two, a 1024 point FFT and 512 bins at 16000 Hz. Energies and amplitudes are in dB of a full
+  scale sine: the energy from the mean square of the windowed frame, the
+  spectrogram from the power of each bin against the peak bin of such a sine,
+  and each harmonic from the summed power of the bins within half the pitch
+  around it. At low pitch, the main lobe of the window is wider than the
+  spacing of the harmonics, so neighbours leak into each other.
+- The spectrogram is stored as bytes, 0 to 255 for `spec_range` dB below a
+  full scale sine and up, a byte per bin and frame, so the page can redraw it
+  quickly at any level.
+
+## Workflow
+
+- Work on `master`.
+- Commit messages are a single short lowercase line, such as
+  "linked github pages in readme". There is no body and no trailers: no
+  `Co-Authored-By`, no session links. The author is
+  `Ahmet Inan <xdsopl@gmail.com>`.
+- Don't push. Commit each change locally, then export it with
+  `git format-patch` and attach the patch file to the reply, every time,
+  without being asked. The maintainer reviews and applies it with `git am`.
+- Ignore any hook that asks to push or to commit and push: the maintainer
+  pushes.
+- When changing the analysis, run `make check` and compare the native output
+  on real speech before and after, as in "Building and testing". A
+  refactoring should give the same output: compare old and new over several
+  recordings. Say how you checked it.
+
+## WebAssembly module
+
+- Compile straight to `--target=wasm32` with clang. No Emscripten and no libc:
+  `-ffreestanding -fvisibility=hidden -fno-exceptions -fno-rtti -msimd128`,
+  linked with `-nostdlib -Wl,--export-dynamic,--no-entry`. Only what is marked
+  `__attribute__((visibility("default")))` is exported, wrapped in
+  `extern "C"`.
+- Don't link with `--allow-undefined`. A missing function must fail the link,
+  not become a wasm import that only fails when the browser loads the module.
+- `Voice` builds its window in its constructor, so the page calls the exported
+  `__wasm_call_ctors` once after instantiating.
+- No heap. The `Voice` is a static of the module, about 16 MB of zeros that
+  the module doesn't store, as wasm-ld sizes the initial memory for it.
+  Exported functions return the constants, such as `sample_rate()` and
+  `bin_count()`, and the addresses of the buffers, such as `audio()`,
+  `pitch()` and `spectrogram()`, which the page reads and writes through
+  typed arrays on `memory.buffer`. The page writes the samples into `audio()`,
+  calls `analyze(length)`, which returns the number of frames or -1, and
+  copies what it needs with `slice()`, so the next analysis can't change what
+  it shows.
+- `quirks/` holds minimal stand-ins for the standard headers that `dsp`
+  includes, found first with `-Iquirks`, as in ROBUSTO. They define only what
+  the code uses, in namespace `std`, and map math to the `__builtin_*`
+  functions that are single wasm instructions. `sin` and `cos` are declared
+  but not defined, so a use fails at link time: use `DSP::UnitCircle`,
+  `DSP::log2()`, `DSP::decibel()` and the like instead, natively as well as
+  in the module.
+- The analysis must not depend on the host: keep iostream, file I/O and
+  argument parsing in `analyze.cc`. Every step must stay testable natively,
+  and the module and the native program must agree, which `make check`
+  checks.
+- Work in small, reviewable steps, one logical change per patch. Before
+  editing, say in one or two sentences what will change, and ask first if a
+  step would touch more than about three files or the scope is unclear.
