@@ -14,7 +14,7 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 #include "pcm.hh"
 
 template <typename value, typename cmplx, int rate>
-int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, int bitrate)
+int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, int bitrate, value noise)
 {
 	typedef Voice<value, cmplx, rate> voice_type;
 	auto *voice = new voice_type();
@@ -48,6 +48,8 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, i
 			<< " " << voice->harm_count[t] << std::endl;
 	}
 	std::cerr << "frames: " << frames << ", voiced: " << voiced << std::endl;
+	// the noise of the voiced frames scaled, for the synthesis and the encoder alike
+	voice->scale_noise(noise);
 	if constexpr (voice_type::band_max < 8000) {
 		if (bitrate > 0) {
 			std::cerr << "coding needs a rate of at least 16000 Hz" << std::endl;
@@ -83,16 +85,18 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, i
 
 int main(int argc, char **argv)
 {
-	if (argc < 2 || argc > 5) {
-		std::cerr << "usage: " << argv[0] << " INPUT.wav [OUTPUT.wav [MONOTONE [BITRATE]]]" << std::endl;
+	if (argc < 2 || argc > 6) {
+		std::cerr << "usage: " << argv[0] << " INPUT.wav [OUTPUT.wav [MONOTONE [BITRATE [NOISE]]]]" << std::endl;
 		std::cerr << "prints a line per 10 ms: seconds, pitch in Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics" << std::endl;
 		std::cerr << "and writes the synthesis to OUTPUT.wav, with all voiced frames at MONOTONE Hz if not zero," << std::endl;
-		std::cerr << "from the voice coded with at most BITRATE bits per second if given" << std::endl;
+		std::cerr << "from the voice coded with at most BITRATE bits per second if not zero," << std::endl;
+		std::cerr << "with the noise of voiced frames at NOISE times its share, from 0 for all harmonic to 1 as analyzed, the default" << std::endl;
 		return 1;
 	}
 	const char *output_name = argc > 2 ? argv[2] : nullptr;
 	float monotone = argc > 3 ? std::atof(argv[3]) : 0;
 	int bitrate = argc > 4 ? std::atoi(argv[4]) : 0;
+	float noise = argc > 5 ? std::atof(argv[5]) : 1;
 	const char *input_name = argv[1];
 	if (input_name[0] == '-' && input_name[1] == 0)
 		input_name = "/dev/stdin";
@@ -105,13 +109,13 @@ int main(int argc, char **argv)
 	typedef DSP::Complex<value> cmplx;
 	switch (input_file.rate()) {
 	case 8000:
-		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone, bitrate);
+		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone, bitrate, noise);
 	case 16000:
-		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone, bitrate);
+		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone, bitrate, noise);
 	case 44100:
-		return analyze<value, cmplx, 44100>(&input_file, output_name, monotone, bitrate);
+		return analyze<value, cmplx, 44100>(&input_file, output_name, monotone, bitrate, noise);
 	case 48000:
-		return analyze<value, cmplx, 48000>(&input_file, output_name, monotone, bitrate);
+		return analyze<value, cmplx, 48000>(&input_file, output_name, monotone, bitrate, noise);
 	}
 	std::cerr << "Unsupported sample rate " << input_file.rate() << ", only 8000, 16000, 44100 and 48000 Hz." << std::endl;
 	return 1;

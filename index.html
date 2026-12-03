@@ -43,6 +43,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <button id="save-synthesis" disabled>save WAV</button>
 <label><input type="checkbox" id="monotone"> monotone</label>
 <label>at <input type="range" id="monotone-pitch" min="50" max="400" value="140"> <span id="monotone-value"></span></label>
+<label>noise <input type="range" id="noise" min="0" max="100" value="100" title="the noise of voiced frames, from all harmonic to as analyzed, coded in fewer bits when less"> <span id="noise-value"></span></label>
 <label><input type="checkbox" id="coded"> coded</label>
 <label>with <input type="range" id="bitrate" min="0" max="30" value="13"> <span id="bitrate-value"></span></label>
 <button id="save-coded" disabled>save coded</button>
@@ -613,17 +614,17 @@ function bitrate() {
    kept until the monotone or the bitrate changes */
 function synthesis() {
 	const monotone = $("monotone").checked ? Number($("monotone-pitch").value) : 0;
-	const bits = $("coded").checked ? bitrate() : 0;
-	if (!result.synthesis || result.synthesis.monotone != monotone || result.synthesis.bits != bits) {
+	const bits = $("coded").checked ? bitrate() : 0, noise = noise_amount();
+	if (!result.synthesis || result.synthesis.monotone != monotone || result.synthesis.bits != bits || result.synthesis.noise != noise) {
 		let length, bytes = 0;
 		if (bits) {
-			bytes = wasm.encode(bits, monotone);
+			bytes = wasm.encode(bits, monotone, noise);
 			length = wasm.synthesize_coded(monotone, bytes);
 		} else {
-			length = wasm.synthesize(monotone);
+			length = wasm.synthesize(monotone, noise);
 		}
 		const samples = length < 0 ? new Float32Array(result.samples.length) : new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice();
-		result.synthesis = { monotone, bits, bytes, failed: length < 0, samples };
+		result.synthesis = { monotone, bits, noise, bytes, failed: length < 0, samples };
 		show_bitrate();
 	}
 	return result.synthesis.samples;
@@ -875,7 +876,7 @@ $("save-coded").addEventListener("click", () => {
 	if (!result)
 		return;
 	const monotone = $("monotone").checked ? Number($("monotone-pitch").value) : 0;
-	const bits = bitrate(), bytes = wasm.encode(bits, monotone);
+	const bits = bitrate(), bytes = wasm.encode(bits, monotone, noise_amount());
 	const link = document.createElement("a");
 	link.href = URL.createObjectURL(new Blob([new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).slice()], { type: "application/octet-stream" }));
 	link.download = "voice_" + bits + (monotone ? "_monotone" : "") + ".voice";
@@ -887,6 +888,13 @@ $("save-synthesis").addEventListener("click", () => {
 		save_wav(synthesis(), ($("coded").checked ? "coded_" : "") + ($("monotone").checked ? "monotone.wav" : "synthesis.wav"));
 });
 
+/* the share of the noise of voiced frames from 0 to 1 */
+function noise_amount() {
+	return Number($("noise").value) / 100;
+}
+function show_noise() {
+	$("noise-value").textContent = $("noise").value + "%";
+}
 function show_monotone() {
 	const f = Number($("monotone-pitch").value);
 	$("monotone-value").textContent = f + " Hz " + note(f).split(" ")[0];
@@ -899,9 +907,10 @@ function show_bitrate() {
 		text += last.failed ? ", too few to decode" : ", " + last.bytes + " bytes";
 	$("bitrate-value").textContent = text;
 }
-/* a change of the monotone or the bitrate while the synthesis plays goes on from where it is */
+/* a change of the monotone, the noise or the bitrate while the synthesis plays goes on from where it is */
 function synthesis_changed() {
 	show_monotone();
+	show_noise();
 	show_bitrate();
 	if (playing && playing.which == "synthesis") {
 		view.mark = playing.frame;
@@ -909,8 +918,9 @@ function synthesis_changed() {
 	}
 }
 $("monotone-pitch").addEventListener("input", show_monotone);
+$("noise").addEventListener("input", show_noise);
 $("bitrate").addEventListener("input", show_bitrate);
-for (const id of ["monotone-pitch", "monotone", "bitrate", "coded"])
+for (const id of ["monotone-pitch", "monotone", "noise", "bitrate", "coded"])
 	$(id).addEventListener("change", synthesis_changed);
 
 function show_top() {
@@ -926,6 +936,7 @@ for (const id of ["fmax", "show-harmonics", "show-pitch", "show-candidates"])
 window.addEventListener("resize", draw);
 show_top();
 show_monotone();
+show_noise();
 show_bitrate();
 
 /* the page opens with the first example, until a voice of one's own replaces it */

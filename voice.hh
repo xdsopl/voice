@@ -174,6 +174,16 @@ struct Voice
 		int i = std::min(std::max(int(x), 0), bands - 2);
 		return env[i] + (x - i) * (env[i + 1] - env[i]);
 	}
+	// the noise of voiced frames at amount times its share, from all harmonic at zero to as analyzed at one,
+	// for the synthesis and the encoder, which codes less noise in fewer bits
+	void scale_noise(value amount)
+	{
+		amount = std::min(std::max(amount, value(0)), value(1));
+		for (int t = 0; t < frames; ++t)
+			if (pitch[t] > 0)
+				for (int b = 0; b < mix_bands; ++b)
+					mix[t * mix_bands + b] = 1 - amount * (1 - mix[t * mix_bands + b]);
+	}
 	// the harmonic share of frame t at f Hz, linear on the mel scale between the centers of the mix bands
 	value mix_at(int t, value f) const
 	{

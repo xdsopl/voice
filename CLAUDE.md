@@ -40,7 +40,9 @@ README.md for usage and how it works.
   Given an output file and optionally a monotone in Hz, it also writes the
   synthesis as a 32 bit float WAV, and given a bitrate after the monotone,
   the synthesis from the voice coded into that many bits per second, at
-  16000 Hz or more, coded at the monotone when there is one.
+  16000 Hz or more, coded at the monotone when there is one. A noise after
+  the bitrate, from 0 to 1, scales the noise of voiced frames for the
+  synthesis and the encoder alike, by `scale_noise()`.
 - `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice`, a
   `Synth` and a `Codec`, and the stand-ins for standard headers it is built with, copied
   from ROBUSTO (see "WebAssembly module").
@@ -53,8 +55,8 @@ README.md for usage and how it works.
   the mix of that frame in the readout. The page computes the edges of the
   mix bands on the mel scale up to `band_limit()` as the module does. It plays the original or the
   synthesis of the module, as analyzed or coded, coded at the monotone when
-  it is on, which it asks for again when the monotone or the bitrate
-  changes. It saves the coded bytes as a
+  it is on and with the noise of the noise slider, which it asks for again
+  when the monotone, the noise or the bitrate changes. It saves the coded bytes as a
   `.voice` file, and opens one, or one of `examples/`, by decoding it in the
   module and analyzing the synthesis of what it decoded in place of an
   original.
@@ -449,10 +451,18 @@ so code must:
   reads and writes through typed arrays on `memory.buffer`. The page writes
   the samples into `audio()`, calls `analyze(length)`, which returns the
   number of frames or -1, and copies what it needs with `slice()`, so the
-  next analysis can't change what it shows. `synthesize(monotone)` works on
-  the latest analysis and returns the number of samples in `synthesis()`.
-  `encode(bitrate, monotone)` codes it with the voiced frames at the
-  monotone, unless that is zero, and leaves the analysis as it was. A pitch
+  next analysis can't change what it shows. `synthesize(monotone, noise)`
+  works on the latest analysis and returns the number of samples in
+  `synthesis()`. `encode(bitrate, monotone, noise)` codes it with the voiced
+  frames at the monotone, unless that is zero, and leaves the analysis as it
+  was. Both take the noise of voiced frames at `noise` times its share, from
+  all harmonic at 0 to as analyzed at 1, by `scale_noise()` of `Voice`: the
+  noise slider of the page. Less noise also costs fewer bits, and none at
+  all saves the 70 to 95 bits per second of the mix for the envelope, again
+  without a feature of the format: the decoder gets an all harmonic mix.
+  Analyzed again, the synthesis at the full noise has about the harmonic
+  share of the original in each band, a little less in the top ones, and at
+  half of it clearly more. A pitch
   that doesn't move costs next to nothing, so a monotone needs no feature of
   the format nor the decoder: on speech it saves 100 to 165 bits per second
   for the envelope, which gets the spectra 0.5 to 1.5 dB closer to the

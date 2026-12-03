@@ -116,7 +116,7 @@ function resynthesize(monotone, bitrate) {
 	wasm.analyze(length);
 	let count;
 	if (bitrate) {
-		const bytes = wasm.encode(bitrate, monotone), capacity = Math.floor(bitrate * length / rate / 8);
+		const bytes = wasm.encode(bitrate, monotone, 1), capacity = Math.floor(bitrate * length / rate / 8);
 		count = wasm.synthesize_coded(monotone, bytes);
 		const kept = new Float32Array(wasm.memory.buffer, wasm.pitch(), frames).every((f, t) => f == pitch[t])
 			&& new Float32Array(wasm.memory.buffer, wasm.envelope(), envelope.length).every((v, i) => v == envelope[i])
@@ -126,7 +126,7 @@ function resynthesize(monotone, bitrate) {
 		if (bytes > capacity || count < length || count >= frames * hop || !kept)
 			++failed;
 	} else {
-		count = wasm.synthesize(monotone);
+		count = wasm.synthesize(monotone, 1);
 	}
 	const audio = new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).slice();
 	new Float32Array(wasm.memory.buffer, wasm.audio(), count).set(audio);
@@ -171,11 +171,11 @@ for (const [monotone, bitrate] of [[0, 0], [120, 0], [0, 1000], [120, 1000]]) {
 	new Float32Array(wasm.memory.buffer, wasm.audio(), length).set(samples);
 	wasm.analyze(length);
 	/* all of the voice takes fewer bytes at a monotone */
-	const whole = wasm.encode(1000000, 0), flat = wasm.encode(1000000, 120);
-	console.log("coded whole: " + whole + " bytes, " + flat + " at a monotone");
-	if (flat >= whole)
+	const whole = wasm.encode(1000000, 0, 1), flat = wasm.encode(1000000, 120, 1), clean = wasm.encode(1000000, 0, 0);
+	console.log("coded whole: " + whole + " bytes, " + flat + " at a monotone, " + clean + " without noise");
+	if (flat >= whole || clean >= whole)
 		++failed;
-	const bytes = wasm.encode(1000, 0);
+	const bytes = wasm.encode(1000, 0, 1);
 	const coded = new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).slice();
 	const count = wasm.synthesize_coded(0, bytes);
 	const expected = new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).slice();
