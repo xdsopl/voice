@@ -3,9 +3,11 @@
 VOICE, a C++17 voice analyzer: it analyzes a whole recording the way a
 harmonic speech codec sees it, with the pitch, the voicing, the energy and the
 amplitude of each harmonic every 10 ms, and shows them over a spectrogram in
-the browser. There is no quantization and no compression yet: this is the
-analysis front end, for looking at voices and for later experiments with
-harmonic synthesis and coding. See README.md for usage and how it works.
+the browser, and synthesizes the voice back from that, as it was or at one
+pitch, a monotone. There is no quantization and no compression yet: this is
+the analysis and synthesis of a harmonic codec, for looking at and playing
+with voices, and for later experiments with coding. See README.md for usage
+and how it works.
 
 ## Layout
 
@@ -15,17 +17,26 @@ harmonic synthesis and coding. See README.md for usage and how it works.
   power spectrum in `spectrum()` and its row of the spectrogram in `paint()`,
   then the pitch track over the whole recording in `track()`, and the
   harmonic amplitudes of the voiced frames in `harmonize()`.
+- `synth.hh`: the `Synth` struct, which rebuilds the audio from a `Voice` in
+  `synthesize()`: the harmonics from one frame center to the next in
+  `harmonics()`, with their amplitudes for the pitch to synthesize from the
+  envelope of the measured ones in `envelope()`, and shaped noise for
+  unvoiced frames in `noise()`.
 - `analyze.cc`: the native program, which reads a WAV file at 8000 or
   16000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
   Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics.
-- `voice_module.cc`, `quirks/`: the WebAssembly module and the stand-ins for
-  standard headers it is built with, copied from ROBUSTO (see "WebAssembly
-  module").
+  Given an output file and optionally a monotone in Hz, it also writes the
+  synthesis as a 32 bit float WAV.
+- `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice` and a
+  `Synth`, and the stand-ins for standard headers it is built with, copied
+  from ROBUSTO (see "WebAssembly module").
 - `index.html`: the page. It records from the microphone or opens an audio
   file, resamples it to 16000 Hz with an `OfflineAudioContext`, runs the
   module, copies its results and draws the views: the spectrogram with the
   harmonics, the pitch with all candidates, the energy and voicing, and the
-  spectrum of the frame under the pointer.
+  spectrum of the frame under the pointer. It plays the original or the
+  synthesis of the module, which it asks for again when the monotone
+  changes.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
 - `voice_16000.wasm`: the module as GitHub Pages serves it.
@@ -55,7 +66,19 @@ if more than 2% of the voiced frames are missed, any is off by more than 50
 cents or any frame of noise or hum is voiced. It also writes the samples as a
 float WAV for the native `analyze` and fails if more than 1% of the frames
 differ between the two, by voicing or by more than 1% of the pitch. With
-`KEEP_WAV=name.wav` it keeps that WAV.
+`KEEP_WAV=name.wav` it keeps that WAV. Then it analyzes the synthesis of the
+module, as analyzed and at a monotone of 120 Hz, and fails if more than 2% of
+the frames change voicing, any voiced frame is off by more than 50 cents from
+the analyzed pitch or the monotone, or the median energy of the voiced frames
+moved by more than 1 dB. It skips the frames near a change of voicing and the
+pause with hum there: the synthesis turns the hum into noise with the
+spectrum the analysis saw, whose skirt above 100 Hz the pitch search takes
+for a weak voice.
+
+Analyzing a synthesis again is the way to check the synthesis without
+listening: on real voices, about 96 to 98% of the frames keep their voicing,
+the pitch stays within a few cents and the energy within 0.1 dB. Still
+listen to a change of the synthesis where you can, or say that you couldn't.
 
 The synthetic voice is easy. Also check a change on real speech of several
 voices, low and high, and with noise and hum: run `analyze` on WAV files at
@@ -154,7 +177,20 @@ so code must:
   spacing of the harmonics, so neighbours leak into each other.
 - The spectrogram is stored as bytes, 0 to 255 for `spec_range` dB below a
   full scale sine and up, a byte per bin and frame, so the page can redraw it
-  quickly at any level.
+  quickly at any level. The synthesis shapes its noise with these bytes too.
+- The synthesis uses only what the analysis keeps, the pitch, the harmonic
+  amplitudes, the energy and the spectrogram, not the audio, so it hears what
+  a codec of these parameters could at best.
+- Voicing is all or nothing per frame: voiced frames get only harmonics and
+  unvoiced ones only noise, so breathy and fricative parts of voiced sounds
+  are missing.
+- The harmonics all derive from one phasor at the pitch, kept on the unit
+  circle, times a fixed random phase per harmonic, so they stay coherent, a
+  change of pitch can't break the phase, and the waveform doesn't peak as a
+  pulse train with zero phases would. The real phases of the voice are lost.
+- The noise of a frame is as long as the spectrum it was measured with, 40
+  ms: with 20 ms, the spectrum of mains hum smeared above 100 Hz, which the
+  pitch search took for a voice when analyzing the synthesis again.
 
 ## Workflow
 
@@ -185,15 +221,16 @@ so code must:
   not become a wasm import that only fails when the browser loads the module.
 - `Voice` builds its window in its constructor, so the page calls the exported
   `__wasm_call_ctors` once after instantiating.
-- No heap. The `Voice` is a static of the module, about 16 MB of zeros that
-  the module doesn't store, as wasm-ld sizes the initial memory for it.
-  Exported functions return the constants, such as `sample_rate()` and
-  `bin_count()`, and the addresses of the buffers, such as `audio()`,
-  `pitch()` and `spectrogram()`, which the page reads and writes through
-  typed arrays on `memory.buffer`. The page writes the samples into `audio()`,
-  calls `analyze(length)`, which returns the number of frames or -1, and
-  copies what it needs with `slice()`, so the next analysis can't change what
-  it shows.
+- No heap. The `Voice` and the `Synth` are statics of the module, about 20
+  MB of zeros that the module doesn't store, as wasm-ld sizes the initial
+  memory for them. Exported functions return the constants, such as
+  `sample_rate()` and `bin_count()`, and the addresses of the buffers, such
+  as `audio()`, `pitch()`, `spectrogram()` and `synthesis()`, which the page
+  reads and writes through typed arrays on `memory.buffer`. The page writes
+  the samples into `audio()`, calls `analyze(length)`, which returns the
+  number of frames or -1, and copies what it needs with `slice()`, so the
+  next analysis can't change what it shows. `synthesize(monotone)` works on
+  the latest analysis and returns the number of samples in `synthesis()`.
 - `quirks/` holds minimal stand-ins for the standard headers that `dsp`
   includes, found first with `-Iquirks`, as in ROBUSTO. They define only what
   the code uses, in namespace `std`, and map math to the `__builtin_*`
