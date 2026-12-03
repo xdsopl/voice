@@ -134,7 +134,15 @@ so code must:
   unvoiced frame costs `unvoiced_bias` plus the best correlation of its frame,
   a change of pitch costs `octave_cost` per octave, starting or ending a
   voiced stretch costs `voicing_cost`, and voicing a frame more than
-  `silence_dB` below the loudest frame costs `silence_cost` more. These were
+  `silence_dB` below the loudest frame costs `silence_cost` more.
+- The unvoiced state carries the pitch of the voiced state it came from and
+  the number of frames since, and a voiced stretch after it pays for the
+  change from that pitch too, fading to nothing over `pitch_memory` frames.
+  Without that, a single unvoiced frame was a cheaper way to change the
+  octave than the octave itself, and voices whose correlation over two
+  periods is about as high as over one got short stretches an octave off.
+  This is no longer exact dynamic programming, as the unvoiced state keeps
+  only the pitch of its best path, which is good enough. These were
   set by hand on a few voices. When tuning them, check low and high voices and
   noise, not only the clip that showed the problem.
 - The spectrum takes 40 ms with a Hann window, zero padded to the next power

@@ -56,6 +56,9 @@ struct Voice
 	static constexpr value octave_cost = 2;
 	// the cost of starting or ending a voiced stretch
 	static constexpr value voicing_cost = 0.3;
+	// an unvoiced stretch remembers the pitch before it, so a voiced stretch after it pays for a change of pitch too,
+	// less the longer the unvoiced stretch, down to nothing after this many frames
+	static const int pitch_memory = 20;
 	// frames this many dB below the loudest frame are silence, and voicing them costs silence_cost more
 	static constexpr value silence_dB = 50, silence_cost = 1;
 	// candidates need at least this much correlation
@@ -257,8 +260,9 @@ struct Voice
 		value loudest = -1000;
 		for (int t = 0; t < frames; ++t)
 			loudest = std::max(loudest, energy[t]);
+		// state zero carries the pitch of the voiced state before the unvoiced stretch, and its length
 		value log_lag[states], prev_log_lag[states];
-		int prev_count = 0;
+		int prev_count = 0, gap = pitch_memory, prev_gap = pitch_memory;
 		for (int t = 0; t < frames; ++t) {
 			int count = cand_count[t];
 			const value *cc = cand_corr + t * cand_max, *cl = cand_lag + t * cand_max;
@@ -277,6 +281,8 @@ struct Voice
 				if (!t) {
 					a[j] = local;
 					b[j] = 0;
+					if (!j)
+						log_lag[0] = 0;
 					continue;
 				}
 				int arg = 0;
@@ -285,8 +291,11 @@ struct Voice
 					value trans;
 					if (i && j)
 						trans = octave_cost * std::abs(log_lag[j] - prev_log_lag[i]);
-					else if (i || j)
+					else if (i)
 						trans = voicing_cost;
+					else if (j)
+						trans = voicing_cost + octave_cost * std::abs(log_lag[j] - prev_log_lag[0]) *
+							std::max(value(1) - value(prev_gap) / pitch_memory, value(0));
 					else
 						trans = 0;
 					value cost = pa[i] + trans;
@@ -297,10 +306,15 @@ struct Voice
 				}
 				a[j] = min + local;
 				b[j] = arg;
+				if (!j) {
+					log_lag[0] = prev_log_lag[arg];
+					gap = arg ? 1 : prev_gap + 1;
+				}
 			}
-			for (int j = 1; j <= count; ++j)
+			for (int j = 0; j <= count; ++j)
 				prev_log_lag[j] = log_lag[j];
 			prev_count = count;
+			prev_gap = gap;
 		}
 		if (!frames)
 			return;
