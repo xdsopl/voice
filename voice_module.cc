@@ -6,12 +6,16 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 
 #include "voice.hh"
 #include "synth.hh"
+#include "codec.hh"
 
 typedef float value;
 typedef DSP::Complex<value> cmplx;
 typedef Voice<value, cmplx, RATE> voice_type;
 static voice_type voice;
 static Synth<value, cmplx, RATE> synth;
+static Codec<value, cmplx, RATE> codec;
+/* the pitch and envelope of the analysis, while the decoder overwrites them for the synthesis */
+static float kept_pitch[voice_type::frames_max], kept_envelope[voice_type::frames_max * voice_type::bands];
 
 /* the buffers are returned as addresses into the memory of the module, for typed arrays on memory.buffer */
 extern "C" {
@@ -94,5 +98,36 @@ int synthesize(float monotone) { return synth.synthesize(voice, monotone); }
 
 __attribute__((visibility("default")))
 float *synthesis() { return synth.audio; }
+
+/* code the latest analysis with at most bitrate bits per second, returns the number of bytes in coded() */
+__attribute__((visibility("default")))
+int encode(int bitrate)
+{
+	int capacity = int((long long)bitrate * voice.length / RATE / 8);
+	return codec.encode(voice, 0.25f, capacity);
+}
+
+__attribute__((visibility("default")))
+unsigned char *coded() { return codec.data; }
+
+/* synthesize like synthesize() from the first bytes of coded() instead, returns the number of samples in synthesis(),
+   or -1 when they are too few, the analysis stays as it was */
+__attribute__((visibility("default")))
+int synthesize_coded(float monotone, int bytes)
+{
+	int frames = voice.frames, length = voice.length;
+	for (int t = 0; t < frames; ++t)
+		kept_pitch[t] = voice.pitch[t];
+	for (int i = 0; i < frames * voice_type::bands; ++i)
+		kept_envelope[i] = voice.envelope[i];
+	int count = codec.decode(&voice, bytes) ? synth.synthesize(voice, monotone) : -1;
+	voice.frames = frames;
+	voice.length = length;
+	for (int t = 0; t < frames; ++t)
+		voice.pitch[t] = kept_pitch[t];
+	for (int i = 0; i < frames * voice_type::bands; ++i)
+		voice.envelope[i] = kept_envelope[i];
+	return count;
+}
 
 }

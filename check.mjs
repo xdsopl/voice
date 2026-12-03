@@ -102,10 +102,26 @@ console.log("native: " + native.length + " frames, " + differ + " differ from th
 if (native.length != frames || differ > frames / 100)
 	++failed;
 
-/* the synthesis analyzed again: as analyzed, it has to give the same pitch and energy, and with a monotone, only that pitch */
+/* the synthesis analyzed again: as analyzed, it has to give the same pitch and energy, and with a monotone, only that pitch,
+   and the same from what the decoder gets of the coded voice, which must fit into its bits and leave the analysis as it was */
 const energy = new Float32Array(wasm.memory.buffer, wasm.energy(), frames).slice();
-function resynthesize(monotone) {
-	const count = wasm.synthesize(monotone);
+const envelope = new Float32Array(wasm.memory.buffer, wasm.envelope(), frames * wasm.band_count()).slice();
+function resynthesize(monotone, bitrate) {
+	/* the analysis of the voice again, after the one of the synthesis before */
+	new Float32Array(wasm.memory.buffer, wasm.audio(), length).set(samples);
+	wasm.analyze(length);
+	let count;
+	if (bitrate) {
+		const bytes = wasm.encode(bitrate), capacity = Math.floor(bitrate * length / rate / 8);
+		count = wasm.synthesize_coded(monotone, bytes);
+		const kept = new Float32Array(wasm.memory.buffer, wasm.pitch(), frames).every((f, t) => f == pitch[t])
+			&& new Float32Array(wasm.memory.buffer, wasm.envelope(), envelope.length).every((v, i) => v == envelope[i]);
+		console.log("coded: " + bytes + " of " + capacity + " bytes, " + (kept ? "analysis kept" : "analysis changed"));
+		if (bytes > capacity || count != length || !kept)
+			++failed;
+	} else {
+		count = wasm.synthesize(monotone);
+	}
 	const audio = new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).slice();
 	new Float32Array(wasm.memory.buffer, wasm.audio(), count).set(audio);
 	const again = wasm.analyze(count);
@@ -115,8 +131,8 @@ function resynthesize(monotone) {
 		energy: new Float32Array(wasm.memory.buffer, wasm.energy(), again).slice(),
 	};
 }
-for (const monotone of [0, 120]) {
-	const again = resynthesize(monotone);
+for (const [monotone, bitrate] of [[0, 0], [120, 0], [0, 1000]]) {
+	const again = resynthesize(monotone, bitrate);
 	let both = 0, flipped = 0, off = 0, louder = [];
 	for (let t = 0; t < frames; ++t) {
 		/* skip where the analysis changes voicing nearby, and the pause with hum: the synthesis turns the hum into noise
@@ -138,7 +154,7 @@ for (const monotone of [0, 120]) {
 	}
 	louder.sort((a, b) => a - b);
 	const median = louder[louder.length >> 1];
-	console.log("synthesis" + (monotone ? " at " + monotone + " Hz" : "") + ": " + again.frames + " frames, " + flipped + " changed voicing, " + off + " of " + both + " voiced off by more than 50 cents, energy " + median.toFixed(1) + " dB off");
+	console.log("synthesis" + (monotone ? " at " + monotone + " Hz" : "") + (bitrate ? " coded with " + bitrate + " bit/s" : "") + ": " + again.frames + " frames, " + flipped + " changed voicing, " + off + " of " + both + " voiced off by more than 50 cents, energy " + median.toFixed(1) + " dB off");
 	if (again.frames != frames || flipped > frames / 50 || off || Math.abs(median) > 1)
 		++failed;
 }
