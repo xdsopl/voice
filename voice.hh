@@ -54,6 +54,8 @@ struct Voice
 	static const int mix_len = rate * 15 / 1000;
 	// and at the lag of the best correlation within this many per mille of the period
 	static const int mix_search = 10;
+	// and then averaged over this many frames before and after, within the voiced run
+	static const int mix_steady = 4;
 	static const int mix_fft = pow2(mix_len);
 	// the spectrogram maps this many dB below a full scale sine to 0 .. 255
 	static constexpr value spec_range = 100;
@@ -120,6 +122,7 @@ struct Voice
 	value envelope[frames_max * bands];
 	// the share of the power of each mix band that is harmonic, from 0 to 1, of voiced frames, zero when unvoiced
 	value mix[frames_max * mix_bands];
+	value mix_tmp[frames_max];
 
 	Voice() : length(0), frames(0)
 	{
@@ -291,6 +294,32 @@ struct Voice
 		for (int i = 0; i < mix_fft / 2; ++i) {
 			value phase = DSP::Const<value>::TwoPi() * i * frac / mix_fft;
 			out[i] *= cmplx(DSP::cos(phase), DSP::sin(phase));
+		}
+	}
+	// the mean of the mix over r frames before and after each voiced frame, within its voiced run: the correlation of
+	// 15 ms in a few bins is a noisy measure, frame to frame it moved by about 0.15, as much as a voice doesn't
+	void steady(int r)
+	{
+		for (int t = 0; t < frames;) {
+			if (pitch[t] <= 0) {
+				++t;
+				continue;
+			}
+			int u = t;
+			while (u < frames && pitch[u] > 0)
+				++u;
+			for (int b = 0; b < mix_bands; ++b) {
+				for (int i = t; i < u; ++i) {
+					value sum = 0;
+					int n = 0;
+					for (int j = std::max(t, i - r); j <= std::min(u - 1, i + r); ++j, ++n)
+						sum += mix[j * mix_bands + b];
+					mix_tmp[i - t] = sum / n;
+				}
+				for (int i = t; i < u; ++i)
+					mix[i * mix_bands + b] = mix_tmp[i - t];
+			}
+			t = u;
 		}
 	}
 	// the normalized correlation of the spectra of mix_spectrum() in the bins from lo to hi
@@ -535,6 +564,7 @@ struct Voice
 			smooth(t);
 			mixture(t);
 		}
+		steady(mix_steady);
 		return frames;
 	}
 };

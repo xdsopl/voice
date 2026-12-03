@@ -106,6 +106,7 @@ if (native.length != frames || differ > frames / 100)
    and the same from what the decoder gets of the coded voice, which must fit into its bits and leave the analysis as it was */
 const energy = new Float32Array(wasm.memory.buffer, wasm.energy(), frames).slice();
 const envelope = new Float32Array(wasm.memory.buffer, wasm.envelope(), frames * wasm.band_count()).slice();
+const mix = new Float32Array(wasm.memory.buffer, wasm.mix(), frames * wasm.mix_band_count()).slice();
 function resynthesize(monotone, bitrate) {
 	/* the analysis of the voice again, after the one of the synthesis before */
 	new Float32Array(wasm.memory.buffer, wasm.audio(), length).set(samples);
@@ -115,7 +116,8 @@ function resynthesize(monotone, bitrate) {
 		const bytes = wasm.encode(bitrate), capacity = Math.floor(bitrate * length / rate / 8);
 		count = wasm.synthesize_coded(monotone, bytes);
 		const kept = new Float32Array(wasm.memory.buffer, wasm.pitch(), frames).every((f, t) => f == pitch[t])
-			&& new Float32Array(wasm.memory.buffer, wasm.envelope(), envelope.length).every((v, i) => v == envelope[i]);
+			&& new Float32Array(wasm.memory.buffer, wasm.envelope(), envelope.length).every((v, i) => v == envelope[i])
+			&& new Float32Array(wasm.memory.buffer, wasm.mix(), mix.length).every((v, i) => v == mix[i]);
 		console.log("coded: " + bytes + " of " + capacity + " bytes, " + (kept ? "analysis kept" : "analysis changed"));
 		if (bytes > capacity || count != length || !kept)
 			++failed;

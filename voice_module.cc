@@ -14,8 +14,9 @@ typedef Voice<value, cmplx, RATE> voice_type;
 static voice_type voice;
 static Synth<value, cmplx, RATE> synth;
 static Codec<value, cmplx, RATE> codec;
-/* the pitch and envelope of the analysis, while the decoder overwrites them for the synthesis */
+/* the pitch, envelope and mix of the analysis, while the decoder overwrites them for the synthesis */
 static float kept_pitch[voice_type::frames_max], kept_envelope[voice_type::frames_max * voice_type::bands];
+static float kept_mix[voice_type::frames_max * voice_type::mix_bands];
 
 /* the buffers are returned as addresses into the memory of the module, for typed arrays on memory.buffer */
 extern "C" {
@@ -87,6 +88,13 @@ float *harmonics() { return voice.harmonics; }
 __attribute__((visibility("default")))
 unsigned char *spectrogram() { return voice.spectrogram; }
 
+__attribute__((visibility("default")))
+int mix_band_count() { return voice_type::mix_bands; }
+
+/* mix_band_count() per frame, the share of the power of each band that is harmonic, zero when unvoiced */
+__attribute__((visibility("default")))
+float *mix() { return voice.mix; }
+
 /* band_count() per frame, the smooth envelope in dB on the scale of the spectrogram */
 __attribute__((visibility("default")))
 float *envelope() { return voice.envelope; }
@@ -134,6 +142,8 @@ int synthesize_coded(float monotone, int bytes)
 		kept_pitch[t] = voice.pitch[t];
 	for (int i = 0; i < frames * voice_type::bands; ++i)
 		kept_envelope[i] = voice.envelope[i];
+	for (int i = 0; i < frames * voice_type::mix_bands; ++i)
+		kept_mix[i] = voice.mix[i];
 	int count = codec.decode(&voice, bytes) ? synth.synthesize(voice, monotone) : -1;
 	voice.frames = frames;
 	voice.length = length;
@@ -141,6 +151,8 @@ int synthesize_coded(float monotone, int bytes)
 		voice.pitch[t] = kept_pitch[t];
 	for (int i = 0; i < frames * voice_type::bands; ++i)
 		voice.envelope[i] = kept_envelope[i];
+	for (int i = 0; i < frames * voice_type::mix_bands; ++i)
+		voice.mix[i] = kept_mix[i];
 	return count;
 }
 
