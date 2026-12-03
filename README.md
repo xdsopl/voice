@@ -5,6 +5,8 @@ No quantization and no compression yet: this is the analysis front end, for look
 
 The analysis is C++ compiled to WebAssembly, without Emscripten and without libc, and the page around it is plain JavaScript, like [ROBUSTO](https://github.com/aicodix/robusto).
 
+Try it in the browser: [xdsopl.github.io/voice](https://xdsopl.github.io/voice/)
+
 ### Building
 
 It needs [aicodix/dsp](https://github.com/aicodix/dsp) as a sibling checkout:
