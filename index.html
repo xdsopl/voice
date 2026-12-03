@@ -58,7 +58,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <p class="legend"><b style="color: lightskyblue">energy</b> from -80 to 0 dB of a full scale sine, <b style="color: orange">voicing</b>, the correlation of the period, from 0 to 1, and <b style="color: lime">voiced frames</b></p>
 <canvas id="level"></canvas>
 </div>
-<p class="legend">the spectrum of the frame under the pointer, with its <b style="color: lime">harmonics</b></p>
+<p class="legend">the spectrum of the frame under the pointer, with its <b style="color: lime">harmonics</b> and its <b style="color: orange">smooth envelope</b>, from which the synthesis is made</p>
 <canvas id="inspect"></canvas>
 <p id="readout"></p>
 <footer>
@@ -101,7 +101,7 @@ function analyze(samples) {
 	if (frames < 0)
 		throw new Error("analysis failed");
 	const buffer = wasm.memory.buffer;
-	const cmax = wasm.candidate_max(), hmax = wasm.harmonic_max(), bins = wasm.bin_count();
+	const cmax = wasm.candidate_max(), hmax = wasm.harmonic_max(), bins = wasm.bin_count(), nbands = wasm.band_count();
 	const f32 = (ptr, n) => new Float32Array(buffer, ptr, n).slice();
 	result = {
 		samples, frames, cmax, hmax, bins,
@@ -115,6 +115,8 @@ function analyze(samples) {
 		hcount: new Int32Array(buffer, wasm.harmonic_count(), frames).slice(),
 		harm: f32(wasm.harmonics(), frames * hmax),
 		spec: new Uint8Array(buffer, wasm.spectrogram(), frames * bins).slice(),
+		nbands, centers: f32(wasm.band_centers(), nbands),
+		envelope: f32(wasm.envelope(), frames * nbands),
 	};
 	let voiced = 0;
 	for (let t = 0; t < frames; ++t)
@@ -398,6 +400,24 @@ function draw_inspect() {
 			ctx.moveTo(x, y);
 	}
 	ctx.stroke();
+	const { nbands, centers, envelope } = result;
+	ctx.strokeStyle = ctx.fillStyle = "orange";
+	ctx.lineWidth = 2;
+	ctx.beginPath();
+	for (let i = 0; i < nbands; ++i) {
+		const x = freq_x(centers[i]), y = dB_y(envelope[t * nbands + i]);
+		if (i)
+			ctx.lineTo(x, y);
+		else
+			ctx.moveTo(x, y);
+	}
+	ctx.stroke();
+	for (let i = 0; i < nbands && centers[i] < fmax; ++i) {
+		ctx.beginPath();
+		ctx.arc(freq_x(centers[i]), dB_y(envelope[t * nbands + i]), 2.5, 0, 2 * Math.PI);
+		ctx.fill();
+	}
+	ctx.lineWidth = 1;
 	const f0 = pitch[t];
 	if (f0) {
 		ctx.strokeStyle = ctx.fillStyle = "lime";
