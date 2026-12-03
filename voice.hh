@@ -20,12 +20,17 @@ template <typename value, typename cmplx, int rate>
 struct Voice
 {
 	static_assert(rate % 100 == 0, "rate must be a multiple of 100 Hz");
-	static constexpr int pow2(int n)
+	// the next length of at least n of only the factors 2, 3, 5 and 7, which the mixed radix FFT handles well
+	static constexpr int fft_length(int n)
 	{
-		int p = 1;
-		while (p < n)
-			p *= 2;
-		return p;
+		for (;; ++n) {
+			int m = n;
+			for (int p = 2; p <= 7; ++p)
+				while (m % p == 0)
+					m /= p;
+			if (m == 1)
+				return n;
+		}
 	}
 	// a frame every 10 ms
 	static const int hop = rate / 100;
@@ -37,14 +42,17 @@ struct Voice
 	static const int lag_min = rate / f0_max, lag_max = rate / f0_min;
 	// the normalized cross correlation compares 25 ms with the same 25 ms up to lag_max later
 	static const int corr_len = rate / 40;
-	static const int corr_fft = pow2(corr_len + lag_max + 2);
-	// the spectrum of 40 ms, long enough to resolve the harmonics of most voices
+	static const int corr_fft = fft_length(corr_len + lag_max + 2);
+	// the spectrum of 40 ms, long enough to resolve the harmonics of most voices, zero padded to 80 ms:
+	// bins of 12.5 Hz at every rate, and only the factors 2, 3, 5 and 7 at 44100 and 48000 Hz
 	static const int spec_len = rate / 25;
-	static const int spec_fft = pow2(spec_len);
+	static const int spec_fft = 2 * spec_len;
 	static const int bins = spec_fft / 2;
-	static const int harm_max = rate / 2 / f0_min;
+	// the harmonics, the envelope and the mix go up to this many Hz, the band of a wide band speech codec
+	static const int band_max = std::min(8000, rate / 2);
+	static const int harm_max = band_max / f0_min;
 	static const int cand_max = 8;
-	// the smooth envelope of each frame: its density in bands of equal width on the mel scale, from 0 Hz to half the rate
+	// the smooth envelope of each frame: its density in bands of equal width on the mel scale, from 0 Hz to band_max
 	static const int bands = 32;
 	static const int states = cand_max + 1;
 	// the mix of harmonics and noise of voiced frames, in bands of mix_group bands of the envelope each
@@ -56,7 +64,7 @@ struct Voice
 	static const int mix_search = 10;
 	// and then averaged over this many frames before and after, within the voiced run
 	static const int mix_steady = 4;
-	static const int mix_fft = pow2(mix_len);
+	static const int mix_fft = fft_length(mix_len);
 	// the spectrogram maps this many dB below a full scale sine to 0 .. 255
 	static constexpr value spec_range = 100;
 
@@ -92,7 +100,7 @@ struct Voice
 
 	value audio[audio_max];
 	// the audio for the pitch search, without what is below about 100 Hz, such as mains hum,
-	// while the harmonics above it still show the period of the lowest voices
+	// while the harmonics above it still show the period of the lowest voices, and above band_max
 	value filtered[audio_max];
 	int length, frames;
 	// the energy of each frame in dB of a full scale sine
@@ -132,7 +140,7 @@ struct Voice
 			win_sum += win[i];
 			win_pow += win[i] * win[i];
 		}
-		const value top = mel(rate / 2);
+		const value top = mel(band_max);
 		for (int i = 0; i <= bands; ++i)
 			band_edge[i] = imel(top * i / bands);
 		for (int i = 0; i < bands; ++i)
@@ -162,7 +170,7 @@ struct Voice
 			return env[0];
 		if (f >= band_center[bands - 1])
 			return env[bands - 1];
-		value x = mel(f) * bands / mel(rate / 2) - value(0.5);
+		value x = mel(f) * bands / mel(band_max) - value(0.5);
 		int i = std::min(std::max(int(x), 0), bands - 2);
 		return env[i] + (x - i) * (env[i + 1] - env[i]);
 	}
@@ -170,7 +178,7 @@ struct Voice
 	value mix_at(int t, value f) const
 	{
 		const value *m = mix + t * mix_bands;
-		value x = mel(f) * mix_bands / mel(rate / 2) - value(0.5);
+		value x = mel(f) * mix_bands / mel(band_max) - value(0.5);
 		if (x <= 0)
 			return m[0];
 		if (x >= mix_bands - 1)
@@ -202,10 +210,16 @@ struct Voice
 			x1 = x0;
 			y1 = y0;
 		}
-		DSP::BiquadCascade<value, value, 4> hp;
+		DSP::BiquadCascade<value, value, 4> hp, lp;
 		hp.highpass(100, rate);
 		for (int i = 0; i < length; ++i)
 			filtered[i] = hp(audio[i]);
+		// and without what is above band_max, where hiss and fricatives only lower the correlation
+		if (band_max < rate / 2) {
+			lp.lowpass(band_max, rate);
+			for (int i = 0; i < length; ++i)
+				filtered[i] = lp(filtered[i]);
+		}
 	}
 	// the normalized cross correlation of the frame, and its best peaks as candidates
 	void candidates(int t)
@@ -354,7 +368,7 @@ struct Voice
 			int start = int(t * hop - l / 2 - mix_len / 2 + value(0.5));
 			mix_spectrum(mfreq0, start, 0);
 			mix_spectrum(mfreq1, start + whole, l - whole);
-			value c = correlation(int(band_edge[3 * mix_group] / bin + value(0.5)), mix_fft / 2);
+			value c = correlation(int(band_edge[3 * mix_group] / bin + value(0.5)), std::min(int(band_max / bin + value(0.5)), mix_fft / 2));
 			if (c > best) {
 				best = c;
 				best_lag = l;
@@ -393,7 +407,7 @@ struct Voice
 		value *amp = harmonics + t * harm_max;
 		int count = 0;
 		if (f0 > 0) {
-			count = std::min(harm_max, int((rate / 2 - f0 / 2) / f0));
+			count = std::min(harm_max, int((band_max - f0 / 2) / f0));
 			const value scale = 4 / (spec_fft * win_pow);
 			const value bin = value(spec_fft) / rate;
 			for (int k = 1; k <= count; ++k) {
@@ -448,7 +462,7 @@ struct Voice
 		// the mean in dB keeps the shape but loses power where a band has peaks and valleys,
 		// so shift the whole envelope until it has the power of the frame
 		value have = 0, want = 0;
-		for (int k = 1; k < bins; ++k) {
+		for (int k = 1; k < bins && k * bin < band_max; ++k) {
 			have += DSP::exp10(envelope_at(t, k * bin) / 10);
 			want += voiced ? DSP::exp10(harmonic_at(t, k * bin) / 10) : scale * power[k];
 		}

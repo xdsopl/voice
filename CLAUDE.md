@@ -34,8 +34,8 @@ README.md for usage and how it works.
   and reader with the binary arithmetic coder over them, its adaptive
   contexts and its Elias gamma codes of integers, ported from
   [xdsopl/dwt](https://github.com/xdsopl/dwt) and its arithmetic branches.
-- `analyze.cc`: the native program, which reads a WAV file at 8000 or
-  16000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
+- `analyze.cc`: the native program, which reads a WAV file at 8000, 16000,
+  44100 or 48000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
   Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics.
   Given an output file and optionally a monotone in Hz, it also writes the
   synthesis as a 32 bit float WAV, and given a bitrate after the monotone,
@@ -170,20 +170,34 @@ so code must:
   exploit.
 - The page analyzes at 16000 Hz only, as the browser resamples for free and a
   voice needs no more. `Voice` takes the rate as a template parameter, and the
-  native program also supports 8000 Hz, as narrow band codecs use. A rate must
-  be a multiple of 100 Hz. Window and FFT lengths follow from the rate and are
-  powers of two.
+  native program also supports 8000 Hz, as narrow band codecs use, and 44100
+  and 48000 Hz, the rates of most recordings, so they need no resampling. A
+  rate must be a multiple of 100 Hz. Window lengths follow from the rate,
+  and FFT lengths are the next of only the factors 2, 3, 5 and 7, which the
+  mixed radix FFT of `dsp` handles: 40 ms is a whole number of samples at all
+  these rates, 3528 = 2^3 3^2 7^2 at 44100 Hz and 3840 = 2^8 3 5 at 48000 Hz
+  twice over. The harmonics, the envelope and the mix go up to `band_max`, 8
+  kHz, the band of a wide band speech codec, or half the rate below 16000 Hz,
+  and the synthesis has nothing above it. Analyzed at 44100 or 48000 Hz,
+  recordings resampled from 16000 Hz keep their pitch within about 0.1 to 0.5
+  cents in the median, and all but 0 to 4 frames their voicing, and the
+  synthesis below 7 kHz differs from the one at 16000 Hz by less than 0.1 dB
+  per kHz.
 - The pitch search covers 50 to 500 Hz. The normalized cross correlation
-  compares 25 ms with the same 25 ms up to 20 ms later, via FFTs of the
-  next power of two, with the energies of both slid along the lags. Peaks of
+  compares 25 ms with the same 25 ms up to 20 ms later, via FFTs of at least
+  that length, with the energies of both slid along the lags. Peaks of
   at least 0.3 become candidates, at most eight per frame sorted by
   correlation, refined by a parabola through the peak and its neighbours.
 - The correlation runs on `filtered`, a copy without what is below 100 Hz, from
   an eighth order Butterworth high pass. Mains hum, 50 or 60 Hz without many
   harmonics, otherwise correlates like a voice: a fourth order filter still
   voiced the pause with hum in `check.mjs`. The harmonics above 100 Hz still
-  show the period of voices down to 50 Hz. Everything else uses `audio`,
-  which only loses DC and rumble below about 20 Hz.
+  show the period of voices down to 50 Hz. Above 16000 Hz, it also loses
+  what is above `band_max`, by an eighth order Butterworth low pass: with
+  noise above 8 kHz about 21 dB below the speech, as hiss or fricatives of a
+  recording at 48000 Hz, the pitch search lost 4 to 16% of the voiced frames,
+  low passed only 1 to 4%. Everything else uses `audio`, which only loses DC
+  and rumble below about 20 Hz.
 - `track()` is dynamic programming over all frames, with state zero
   unvoiced and state one plus i candidate i. Its costs are in units of the
   correlation: a voiced frame costs one minus its correlation, weighted to
@@ -202,8 +216,11 @@ so code must:
   only the pitch of its best path, which is good enough. These were
   set by hand on a few voices. When tuning them, check low and high voices and
   noise, not only the clip that showed the problem.
-- The spectrum takes 40 ms with a Hann window, zero padded to the next power
-  of two, a 1024 point FFT and 512 bins at 16000 Hz. Energies and amplitudes are in dB of a full
+- The spectrum takes 40 ms with a Hann window, zero padded to 80 ms, so its
+  bins are 12.5 Hz at every rate, 640 of them at 16000 Hz and 1920 at 48000
+  Hz. At 16000 Hz, against the 15.6 Hz of the 1024 point FFT before, the
+  pitch and voicing stayed as they were and the synthesis moved by at most
+  0.1 dB. Energies and amplitudes are in dB of a full
   scale sine: the energy from the mean square of the windowed frame, the
   spectrogram from the power of each bin against the peak bin of such a sine,
   and each harmonic from the summed power of the bins within half the pitch
@@ -217,8 +234,8 @@ so code must:
   best. The harmonics, the energy and the spectrogram are for the views and
   for measuring the envelope.
 - The envelope has `bands` values per frame, 32, at the centers of bands of
-  equal width on the mel scale from 0 Hz to half the rate, from about 57 Hz
-  wide at the bottom to about 660 Hz at the top at 16000 Hz. Its unit is the
+  equal width on the mel scale from 0 Hz to `band_max`, from about 57 Hz
+  wide at the bottom to about 660 Hz at the top up to 8 kHz. Its unit is the
   density of the spectrogram: what a bin of noise of that density shows. A
   harmonic of amplitude A at pitch f0 counts as its power spread over f0 Hz,
   `density(f0)` dB above A, so both kinds of frame share one envelope, and a
@@ -308,7 +325,7 @@ so code must:
   cents off turned the correlation of the higher harmonics, and the
   harmonic synthesis read as about 0.7 harmonic above 4 kHz, now about 0.9.
   With 40 ms, a moving pitch blurred them more. The lowest band, up to
-  about 260 Hz at 16000 Hz, stays harmonic: with noise there, analyzing the
+  about 260 Hz, stays harmonic: with noise there, analyzing the
   synthesis of a female voice found the octave below. Unvoiced frames are
   all noise, as before. `steady()` then averages the mix over four frames
   before and after, within the voiced run: from one frame to the next, the

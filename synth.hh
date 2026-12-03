@@ -84,9 +84,11 @@ struct Synth
 	void noise(const voice_type &voice, int t)
 	{
 		const value bin = value(rate) / spec_fft;
-		fdom[0] = 0;
+		for (int i = 0; i < spec_fft; ++i)
+			fdom[i] = 0;
 		value power = 0;
-		for (int i = 1; i < bins; ++i) {
+		// nothing above the band of the envelope
+		for (int i = 1; i < bins && i * bin < voice_type::band_max; ++i) {
 			value dB = voice.envelope_at(t, i * bin);
 			value share = voice.pitch[t] > 0 ? 1 - voice.mix_at(t, i * bin) : 1;
 			power += share * DSP::exp10(dB / 10);
@@ -95,7 +97,6 @@ struct Synth
 			fdom[i] = cmplx(mag * DSP::cos(phase), mag * DSP::sin(phase));
 			fdom[spec_fft - i] = conj(fdom[i]);
 		}
-		fdom[bins] = 0;
 		bwd(tdom, fdom);
 		value sum = 0;
 		for (int i = 0; i < noise_len; ++i)
@@ -124,7 +125,7 @@ struct Synth
 			f0 = f1;
 		if (f1 <= 0)
 			f1 = f0;
-		int count = std::min(harm_max, int(rate / 2 / std::max(f0, f1)));
+		int count = std::min(harm_max, int(voice_type::band_max / std::max(f0, f1)));
 		envelope(amp0, voice, t, f0, count);
 		envelope(amp1, voice, u, f1, count);
 		int begin = std::max(t * hop, 0), end = std::min(t * hop + hop, length);

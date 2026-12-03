@@ -98,7 +98,11 @@ int main(int argc, char **argv)
 		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone, bitrate);
 	case 16000:
 		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone, bitrate);
+	case 44100:
+		return analyze<value, cmplx, 44100>(&input_file, output_name, monotone, bitrate);
+	case 48000:
+		return analyze<value, cmplx, 48000>(&input_file, output_name, monotone, bitrate);
 	}
-	std::cerr << "Unsupported sample rate " << input_file.rate() << ", only 8000 and 16000 Hz." << std::endl;
+	std::cerr << "Unsupported sample rate " << input_file.rate() << ", only 8000, 16000, 44100 and 48000 Hz." << std::endl;
 	return 1;
 }
