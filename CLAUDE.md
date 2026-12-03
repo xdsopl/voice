@@ -268,6 +268,11 @@ so code must:
   two: the quickest changes are heard the least, and that saves 15 to 20% at
   the same distance of the spectra. The decoder puts what it lacks of a
   coefficient at 0.375 of the uncertain step, a little below the middle.
+  When the data ends within a plane of a subband, the coefficients it got
+  that plane for count as having it and those it didn't as lacking it,
+  which brings the decoded envelope about 0.002 to 0.004 dB RMS closer on
+  average over the bitrates and up to 0.03 dB at some, only a single
+  subband being cut.
 - The whole stream goes through one binary arithmetic coder, with 16
   bits of range as in the arithmetic branches of xdsopl/dwt, each bit in a
   context of its own kind. Integers are Elias gamma codes of one more, the

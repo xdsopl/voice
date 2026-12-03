@@ -198,8 +198,10 @@ struct Codec
 		}
 		return 0;
 	}
-	static int decode_plane(ac_reader *ac, int *val, int num, int w, int plane, int base)
+	// when the data ends within the plane, cut gets the first coefficient whose bit of the refinement pass is missing
+	static int decode_plane(ac_reader *ac, int *val, int num, int w, int plane, int base, int *cut)
 	{
+		*cut = 0;
 		for (int i = 0; i < num; ++i) {
 			if (!(val[i] & ref_mask)) {
 				int bit = ac->get(base + significance(val, i, w));
@@ -216,6 +218,7 @@ struct Codec
 		for (int i = 0; i < num; ++i) {
 			if (val[i] & ref_mask) {
 				int bit = ac->get(base + ref_ctx);
+				*cut = i;
 				if (bit < 0)
 					return bit;
 				val[i] |= bit << plane;
@@ -274,8 +277,9 @@ struct Codec
 		arrange(frames, W);
 		for (int i = 0; i < frames * W; ++i)
 			coef[i] = 0;
-		// how many planes each subband lacks, when the data ends early
-		int missing[64];
+		// how many planes each subband lacks, when the data ends early, and where within the subband it ended:
+		// in the plane of the cut, those significant before it and from cut on lack one plane more
+		int missing[64], cut_band = -1, cut = 0;
 		for (int s = 0; s < subbands; ++s) {
 			int skip = ac->get_number(skip_ctx);
 			if (skip < 0 || skip > planes)
@@ -286,11 +290,12 @@ struct Codec
 			for (int s = 0; s < subbands; ++s) {
 				if (plane >= sub_planes[s])
 					continue;
-				if (decode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, base)) {
+				missing[s] = plane;
+				if (decode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, base, &cut)) {
+					cut_band = s;
 					done = 1;
 					break;
 				}
-				missing[s] = plane;
 			}
 		}
 		for (int s = 0; s < subbands; ++s) {
@@ -298,7 +303,8 @@ struct Codec
 			value bias = value(0.375) * (1 << missing[s]);
 			for (int i = start[s]; i < start[s + 1]; ++i) {
 				int mag = coef[i] & mag_mask;
-				value v = mag ? (mag + bias) * step * weight[i] : 0;
+				bool lacks = s == cut_band && (coef[i] & ref_mask) && i - start[s] >= cut;
+				value v = mag ? (mag + (lacks ? 2 * bias : bias)) * step * weight[i] : 0;
 				temp[order[i]] = coef[i] & sgn_mask ? -v : v;
 			}
 		}
