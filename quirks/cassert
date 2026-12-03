@@ -1,0 +1,10 @@
+/*
+Quirks
+
+Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
+*/
+
+#pragma once
+
+#define assert(expr) do {} while (0)
+

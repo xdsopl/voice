@@ -1,0 +1,109 @@
+/*
+Checks the module against a synthetic voice of known pitch and against the native analyze
+
+Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
+*/
+
+import { readFileSync, writeFileSync, unlinkSync } from "fs";
+import { execFileSync } from "child_process";
+
+const rate = 16000, hop = rate / 100;
+const { instance } = await WebAssembly.instantiate(readFileSync("voice_" + rate + ".wasm"));
+const wasm = instance.exports;
+wasm.__wasm_call_ctors();
+
+/* two seconds: silence, a voice gliding from 80 to 320 Hz, a pause with noise and 60 Hz hum, and a steady 150 Hz voice,
+   each voiced stretch a sum of harmonics up to 4 kHz falling by 6 dB per octave, with a formant at 700 Hz */
+const length = 3 * rate;
+const samples = new Float32Array(length);
+const truth = new Float64Array(length);
+let phase = 0, seed = 1;
+const noise = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296 - 0.5; };
+for (let i = 0; i < length; ++i) {
+	const s = i / rate;
+	let f0 = 0;
+	if (s >= 0.3 && s < 1.5)
+		f0 = 80 * Math.pow(4, (s - 0.3) / 1.2);
+	else if (s >= 2 && s < 2.8)
+		f0 = 150;
+	truth[i] = f0;
+	let v = 0.001 * noise();
+	if (s >= 1.5 && s < 2)
+		v += 0.01 * Math.sin(2 * Math.PI * 60 * s) + 0.003 * noise();
+	if (f0) {
+		phase += 2 * Math.PI * f0 / rate;
+		for (let k = 1; k * f0 < 4000; ++k) {
+			const f = k * f0, formant = 1 + 3 * Math.exp(-Math.pow((f - 700) / 200, 2));
+			v += 0.2 / k * formant * Math.sin(k * phase);
+		}
+	}
+	samples[i] = v;
+}
+
+new Float32Array(wasm.memory.buffer, wasm.audio(), length).set(samples);
+const frames = wasm.analyze(length);
+const pitch = new Float32Array(wasm.memory.buffer, wasm.pitch(), frames).slice();
+
+let failed = 0, voiced = 0, errors = 0, worst = 0, missed = 0, false_voiced = 0;
+for (let t = 0; t < frames; ++t) {
+	const i = t * hop;
+	/* skip the frames near the edges of the voiced stretches */
+	const edge = [-1, 1].some(d => truth[Math.min(Math.max(i + d * 4 * hop, 0), length - 1)] == 0 != (truth[i] == 0));
+	if (edge)
+		continue;
+	if (truth[i]) {
+		++voiced;
+		if (!pitch[t]) {
+			++missed;
+			continue;
+		}
+		const error = Math.abs(Math.log2(pitch[t] / truth[i])) * 1200;
+		worst = Math.max(worst, error);
+		if (error > 50)
+			++errors;
+	} else if (pitch[t]) {
+		++false_voiced;
+	}
+}
+console.log("synthetic: " + voiced + " voiced frames, " + missed + " missed, " + errors + " off by more than 50 cents, worst " + worst.toFixed(1) + " cents, " + false_voiced + " unvoiced frames voiced");
+if (missed > voiced / 50 || errors || false_voiced)
+	++failed;
+
+/* the native analyze of the same samples, as 32 bit float WAV */
+const wav = Buffer.alloc(58 + 4 * length);
+wav.write("RIFF", 0);
+wav.writeUInt32LE(50 + 4 * length, 4);
+wav.write("WAVE", 8);
+wav.write("fmt ", 12);
+wav.writeUInt32LE(18, 16);
+wav.writeUInt16LE(3, 20);
+wav.writeUInt16LE(1, 22);
+wav.writeUInt32LE(rate, 24);
+wav.writeUInt32LE(4 * rate, 28);
+wav.writeUInt16LE(4, 32);
+wav.writeUInt16LE(32, 34);
+wav.writeUInt16LE(0, 36);
+wav.write("fact", 38);
+wav.writeUInt32LE(4, 42);
+wav.writeUInt32LE(length, 46);
+wav.write("data", 50);
+wav.writeUInt32LE(4 * length, 54);
+for (let i = 0; i < length; ++i)
+	wav.writeFloatLE(samples[i], 58 + 4 * i);
+const name = process.env.KEEP_WAV || "check.wav";
+writeFileSync(name, wav);
+const native = execFileSync("./analyze", [name], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim().split("\n").map(line => Number(line.split(" ")[1]));
+if (!process.env.KEEP_WAV) unlinkSync(name);
+let differ = 0;
+for (let t = 0; t < frames; ++t)
+	if ((native[t] > 0) != (pitch[t] > 0) || Math.abs(native[t] - pitch[t]) > 0.01 * pitch[t])
+		++differ;
+console.log("native: " + native.length + " frames, " + differ + " differ from the module");
+if (native.length != frames || differ > frames / 100)
+	++failed;
+
+if (failed) {
+	console.log("check failed");
+	process.exit(1);
+}
+console.log("check passed");
