@@ -21,8 +21,8 @@ struct Codec
 	static const int coefs_max = frames_max * bands;
 	// the wavelet halves the frames and the bands while there are at least twice this many of them
 	static const int length_min = 4;
-	// the pitch in steps of an eighth of a semitone above f0_min
-	static const int pitch_steps = 96;
+	// the pitch in steps of a quarter of a semitone above f0_min, off by up to 12.5 cents
+	static const int pitch_steps = 48;
 	static const int bytes_max = 1 << 20;
 	uint8_t data[bytes_max];
 	value temp[coefs_max], line[frames_max];

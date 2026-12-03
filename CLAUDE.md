@@ -229,9 +229,12 @@ so code must:
   voices, and 24 bands up to about 0.8 dB more.
 - The codec codes the whole recording at once, into at most as many bytes as
   the bitrate allows over its length. The voicing goes as alternating runs
-  of unvoiced and voiced frames, the pitch of each voiced run in eighths of a
-  semitone, its first against the last of the run before, then its
-  changes: about 200 to 270 bits per second of speech. The envelope minus its mean,
+  of unvoiced and voiced frames, the pitch of each voiced run in quarters of
+  a semitone, its first against the last of the run before, then its
+  changes: about 160 to 210 bits per second of speech. Eighths of a semitone
+  took 40 to 60 bits per second more, while the pitch of the synthesis
+  analyzed again moved only about a cent more in the median with quarters,
+  less than the synthesis itself moves it, so the envelope gets those bits. The envelope minus its mean,
   rounded to a dB, goes through the CDF 9/7 wavelet over the frames of each
   band and then over the bands of each frame, while there are at least eight,
   a tensor product: the changes over time and over frequency differ too
@@ -266,9 +269,9 @@ so code must:
   contexts, by more neighbours, by the finest subbands or for the first bit
   after a coefficient became significant, gained less than 1%.
 - At 1200 bits per second, the spectra of the synthesis from the decoded
-  voice are about 0.7 to 0.9 dB further from the original than those of the
+  voice are about 0.6 to 0.8 dB further from the original than those of the
   synthesis as analyzed, measured as for the envelope, at 2000 bits per second
-  about 0.3 to 0.4 dB, and at 800 about 1.2 to 1.8 dB. A floor under the
+  about 0.3 to 0.4 dB, and at 800 about 1.1 to 1.6 dB. A floor under the
   envelope, against the bits spent on silence, took the quiet frames with it.
 - Voicing is all or nothing per frame: voiced frames get only harmonics and
   unvoiced ones only noise, so breathy and fricative parts of voiced sounds
