@@ -7,7 +7,7 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 import { readFileSync, writeFileSync, unlinkSync } from "fs";
 import { execFileSync } from "child_process";
 
-/* the rate of the module to check, 44100 or 48000 Hz */
+/* the rate of the module to check, 16000, 44100 or 48000 Hz */
 const rate = Number(process.argv[2] || 48000), hop = rate / 100;
 console.log("at " + rate + " Hz");
 const { instance } = await WebAssembly.instantiate(readFileSync("voice_" + rate + ".wasm"));

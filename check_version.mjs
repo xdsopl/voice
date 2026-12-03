@@ -22,7 +22,7 @@ const here = new URL("./", import.meta.url);
 const disk = async name => new Uint8Array(fs.readFileSync(new URL(name, here)));
 
 /* the files the page loads, each once and all of them in the checkout */
-for (const name of ["index.html", "version.js", "blake2s.js", "voice_44100.wasm", "voice_48000.wasm"])
+for (const name of ["index.html", "version.js", "blake2s.js", "voice_16000.wasm", "voice_44100.wasm", "voice_48000.wasm"])
 	check("files with " + name, page_files.includes(name), true);
 check("files each once", new Set(page_files).size, page_files.length);
 for (const name of page_files)

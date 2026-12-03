@@ -21,7 +21,7 @@ make
 
 If libc++ is not installed, build with `make CXX="g++ -march=native"`.
 
-`make wasm` builds the modules `voice_44100.wasm` and `voice_48000.wasm` with clang for `wasm32`, and `make webserver` serves the page on http://127.0.0.1:8080/index.html.
+`make wasm` builds the modules `voice_16000.wasm`, `voice_44100.wasm` and `voice_48000.wasm` with clang for `wasm32`, and `make webserver` serves the page on http://127.0.0.1:8080/index.html.
 
 ### Native analysis
 
@@ -49,7 +49,7 @@ Convert other files with sox or ffmpeg, for example:
 sox input.ogg -c 1 -r 48000 -b 16 voice.wav
 ```
 
-`make check` runs `check.mjs` with Node.js at 44100 and at 48000 Hz: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz and coded with 1000 bits per second, and checks that it gives the same voicing and energy, and the same pitch or the monotone, and that decoding the coded bytes alone synthesizes the same. Then `check_version.mjs` checks the version of the page.
+`make check` runs `check.mjs` with Node.js at 16000, 44100 and 48000 Hz: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz and coded with 1000 bits per second, and checks that it gives the same voicing and energy, and the same pitch or the monotone, and that decoding the coded bytes alone synthesizes the same. Then `check_version.mjs` checks the version of the page.
 
 ### How it works
 
@@ -65,8 +65,8 @@ sox input.ogg -c 1 -r 48000 -b 16 voice.wav
 
 ### The page
 
-Record from the microphone or open an audio file, up to 60 seconds, analyzed at 44100 or 48000 Hz without resampling: a WAV file at its own rate, anything else and the microphone at the rate of the output, either resampled to 48000 Hz when that is another rate.
-A coded voice decodes at either rate.
+Record from the microphone or open an audio file, up to 60 seconds, analyzed at 16000, 44100 or 48000 Hz without resampling: a WAV file at its own rate, anything else and the microphone at the rate of the output, either resampled to 48000 Hz when that is another rate.
+A coded voice decodes at any of them.
 The views show the spectrogram with the harmonics, the mix of harmonics and noise in each band of voiced frames, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.
 Play the original or the synthesis, with or without a monotone, which starts at the median pitch of the voice, as analyzed or coded with 500 to 4000 bits per second, and save either as WAV.

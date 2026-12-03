@@ -57,7 +57,7 @@ README.md for usage and how it works.
   the synthesis of what it decoded in place of an original.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
-- `voice_44100.wasm`, `voice_48000.wasm`: the modules as GitHub Pages
+- `voice_16000.wasm`, `voice_44100.wasm`, `voice_48000.wasm`: the modules as GitHub Pages
   serves them, one for each rate the page analyzes at.
 - `version.js`, `blake2s.js`, `version.mjs`, `check_version.mjs`: the
   version of the page and its check, as in ROBUSTO (see "Building and
@@ -80,8 +80,8 @@ make check
 `clang++ -stdlib=libc++ -march=native`. If libc++ is not installed, build with
 `make CXX="g++ -march=native"`. Run `make clean` to remove the native binary.
 
-`make check` runs `check.mjs` with each module, `node check.mjs 44100` and
-`node check.mjs 48000`: it synthesizes three seconds of a voice of known
+`make check` runs `check.mjs` with each module, `node check.mjs 16000`,
+`node check.mjs 44100` and `node check.mjs 48000`: it synthesizes three seconds of a voice of known
 pitch, a sum of harmonics with a formant, gliding from 80 to 320 Hz, then a
 pause of noise with 60 Hz hum, then a steady 150 Hz, and analyzes it with the
 module. It skips the frames near the edges of the voiced stretches and fails
@@ -170,14 +170,16 @@ so code must:
   so the pitch tracker can look at all frames before it decides any of them.
   Keep it that way: the whole recording is what later coding is meant to
   exploit.
-- The page analyzes at 44100 or 48000 Hz, the rates of most recordings and
-  audio devices, so they need no resampling: a module for each, built from
+- The page analyzes at 16000 Hz, the rate of wide band speech, or at 44100
+  or 48000 Hz, the rates of most recordings and audio devices, so they need
+  no resampling: a module for each, built from
   the same source with `-DRATE=`, loaded the first time it is needed. A WAV
   file at one of them stays at its rate, other files decode at the rate of
   the output, and the microphone records at it, either resampled to 48000 Hz
   when the rate is another. `Voice` takes the rate as a template parameter,
-  and the native program also supports 8000 and 16000 Hz, as narrow and wide
-  band codecs use. A rate must be a multiple of 100 Hz. Window lengths follow from the rate,
+  and the native program also supports 8000 Hz, as narrow band codecs use,
+  which the page leaves out: its bands would end at 4 kHz, so a voice coded
+  at 8000 Hz would decode with the wrong bands at the other rates. A rate must be a multiple of 100 Hz. Window lengths follow from the rate,
   and FFT lengths are the next of only the factors 2, 3, 5 and 7, which the
   mixed radix FFT of `dsp` handles: 40 ms is a whole number of samples at all
   these rates, 3528 = 2^3 3^2 7^2 at 44100 Hz and 3840 = 2^8 3 5 at 48000 Hz
@@ -263,8 +265,9 @@ so code must:
 - The codec codes the whole recording at once, into at most as many bytes as
   the bitrate allows over its length. It codes the number of frames, not of
   samples: frames are 10 ms, the bands and the mix bands end at 8 kHz and the
-  pitch is in Hz at 44100 and 48000 Hz alike, so a voice coded at one of
-  them decodes to the same voice at the other. The decoder makes the voice as
+  pitch is in Hz at 16000, 44100 and 48000 Hz alike, so a voice coded at one
+  of them decodes to the same voice at the others, but not at 8000 Hz, whose
+  bands end at 4 kHz. The decoder makes the voice as
   long as its last frame reaches, up to 10 ms longer than the recording. The voicing goes as alternating runs
   of unvoiced and voiced frames, the pitch of each voiced run in quarters of
   a semitone, its first against the last of the run before, then its
