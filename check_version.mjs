@@ -22,7 +22,7 @@ const here = new URL("./", import.meta.url);
 const disk = async name => new Uint8Array(fs.readFileSync(new URL(name, here)));
 
 /* the files the page loads, each once and all of them in the checkout */
-for (const name of ["index.html", "version.js", "blake2s.js", "voice_16000.wasm"])
+for (const name of ["index.html", "version.js", "blake2s.js", "voice_44100.wasm", "voice_48000.wasm"])
 	check("files with " + name, page_files.includes(name), true);
 check("files each once", new Set(page_files).size, page_files.length);
 for (const name of page_files)
@@ -31,7 +31,12 @@ for (const name of page_files)
 const page = new TextDecoder().decode(await disk("index.html"));
 for (const match of page.matchAll(/(?:fetch|import)\(\s*"\.?\/?([^"]+)"\s*\)/g))
 	check("page loads listed " + match[1], page_files.includes(match[1]), true);
-check("page loads the module of its rate", /fetch\("voice_" \+ rate \+ "\.wasm"\)/.test(page) && page_files.includes("voice_16000.wasm") && /const rate = 16000;/.test(page), true);
+/* and the module of each of its rates */
+const rates = page.match(/const rates = \[([0-9, ]+)\];/);
+check("page names its rates", !!rates, true);
+check("page loads the module of a rate", /fetch\("voice_" \+ use \+ "\.wasm"\)/.test(page), true);
+for (const rate of rates ? rates[1].split(", ") : [])
+	check("files with the module of " + rate + " Hz", page_files.includes("voice_" + rate + ".wasm"), true);
 
 /* 8 hex digits, the same for the same files, changed by any byte, name or order */
 const files = [["a.js", Uint8Array.of(1, 2, 3)], ["b.css", Uint8Array.of(4)]];

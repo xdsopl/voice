@@ -7,7 +7,9 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 import { readFileSync, writeFileSync, unlinkSync } from "fs";
 import { execFileSync } from "child_process";
 
-const rate = 16000, hop = rate / 100;
+/* the rate of the module to check, 44100 or 48000 Hz */
+const rate = Number(process.argv[2] || 48000), hop = rate / 100;
+console.log("at " + rate + " Hz");
 const { instance } = await WebAssembly.instantiate(readFileSync("voice_" + rate + ".wasm"));
 const wasm = instance.exports;
 wasm.__wasm_call_ctors();
@@ -18,7 +20,8 @@ const length = 3 * rate;
 const samples = new Float32Array(length);
 const truth = new Float64Array(length);
 let phase = 0, seed = 1;
-const noise = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296 - 0.5; };
+/* xorshift stays in 32 bits, unlike a multiplication beyond 2^53, which made the noise repeat every 419 samples, a pitch at 44100 Hz */
+const noise = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296 - 0.5; };
 for (let i = 0; i < length; ++i) {
 	const s = i / rate;
 	let f0 = 0;

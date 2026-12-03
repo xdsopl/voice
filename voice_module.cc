@@ -49,6 +49,10 @@ int band_count() { return voice_type::bands; }
 __attribute__((visibility("default")))
 float *band_centers() { return voice.band_center; }
 
+/* the envelope and the mix go up to this many Hz, the synthesis has nothing above it */
+__attribute__((visibility("default")))
+int band_limit() { return voice_type::band_max; }
+
 /* the input, written by JavaScript before analyze() */
 __attribute__((visibility("default")))
 float *audio() { return voice.audio; }

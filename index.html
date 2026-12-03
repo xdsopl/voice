@@ -48,7 +48,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 </fieldset>
 <fieldset>
 <legend>views</legend>
-<label>up to <select id="fmax"><option value="2000">2 kHz</option><option value="4000" selected>4 kHz</option><option value="8000">8 kHz</option></select></label>
+<label>up to <select id="fmax"><option value="2000">2 kHz</option><option value="4000" selected>4 kHz</option><option value="8000">8 kHz</option><option value="0">all</option></select></label>
 <label>level <input type="range" id="top" min="-60" max="0" value="-10"> <span id="top-value"></span></label>
 <label><input type="checkbox" id="show-harmonics" checked> harmonics</label>
 <label><input type="checkbox" id="show-pitch" checked> pitch</label>
@@ -73,7 +73,8 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <p>DISCLAIMER: THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</p>
 </footer>
 <script>
-const rate = 16000;
+/* the rates of the modules, which analyze without resampling: audio at another rate goes to the last */
+const rates = [44100, 48000];
 /* the pitch view and the tracker search from f0_min to f0_max */
 const f0_min = 50, f0_max = 500;
 /* the spectrogram and the spectrum show this many dB below the top set by the slider */
@@ -81,7 +82,9 @@ const shown_dB = 80;
 const $ = id => document.getElementById(id);
 const canvases = { spec: $("spec"), mix: $("mix"), pitch: $("pitch"), level: $("level"), inspect: $("inspect") };
 const heights = { spec: 320, mix: 120, pitch: 200, level: 100, inspect: 220 };
-let wasm, result, image, context, recording, playing;
+let rate = rates[rates.length - 1], wasm, result, image, context, recording, playing;
+/* the modules loaded so far, by rate */
+const modules = {};
 /* the visible frames, from first to first + span, the frame under the pointer and where playback starts */
 const view = { first: 0, span: 1, hover: -1, mark: 0 };
 
@@ -90,10 +93,30 @@ function status(text, failed) {
 	$("status").className = failed ? "failed" : "";
 }
 
-async function load() {
-	const obj = await WebAssembly.instantiateStreaming(fetch("voice_" + rate + ".wasm"));
-	wasm = obj.instance.exports;
-	wasm.__wasm_call_ctors();
+/* the rate of a module for audio at a rate: the same, or the last when there is none for it */
+function module_rate(want) {
+	return rates.includes(want) ? want : rates[rates.length - 1];
+}
+
+/* the module of the rate, loaded the first time it is needed */
+async function load(want) {
+	const use = module_rate(want);
+	if (!modules[use]) {
+		const obj = await WebAssembly.instantiateStreaming(fetch("voice_" + use + ".wasm"));
+		obj.instance.exports.__wasm_call_ctors();
+		modules[use] = obj.instance.exports;
+	}
+	wasm = modules[use];
+	rate = use;
+}
+
+/* the frequency the views go up to, all of it up to half the rate */
+function fmax_value() {
+	return Number($("fmax").value) || rate / 2;
+}
+/* a step of 500 Hz or a multiple of it, so labels are at least that many pixels apart */
+function label_step(fmax, size, pixels) {
+	return 500 * Math.ceil(pixels * fmax / size / 500);
 }
 
 /* analyze the samples at rate and keep copies of everything the views need */
@@ -125,9 +148,9 @@ function analyze(samples) {
 		envelope: f32(wasm.envelope(), frames * nbands),
 		nmix: wasm.mix_band_count(), mix: f32(wasm.mix(), frames * wasm.mix_band_count()),
 	};
-	/* the edges of the mix bands in Hz, each of an equal share of the mel scale up to half the rate, as the module has them */
+	/* the edges of the mix bands in Hz, each of an equal share of the mel scale up to the limit of the bands, as the module has them */
 	const mel = f => 2595 * Math.log10(1 + f / 700), imel = m => 700 * (Math.pow(10, m / 2595) - 1);
-	result.mix_edges = Array.from({ length: result.nmix + 1 }, (_, i) => imel(mel(rate / 2) * i / result.nmix));
+	result.mix_edges = Array.from({ length: result.nmix + 1 }, (_, i) => imel(mel(wasm.band_limit()) * i / result.nmix));
 	let voiced = 0;
 	for (let t = 0; t < frames; ++t)
 		voiced += result.pitch[t] > 0;
@@ -244,9 +267,9 @@ function draw_spec() {
 	const { ctx, width, height } = setup("spec");
 	if (!result)
 		return;
-	const fmax = Number($("fmax").value);
+	const fmax = fmax_value();
 	const nyquist = rate / 2, bins = result.bins;
-	const shown = bins * fmax / nyquist;
+	const shown = Math.min(bins, bins * fmax / nyquist);
 	ctx.drawImage(image, view.first, bins - shown, view.span, shown, 0, 0, width, height);
 	const freq_y = f => height * (1 - f / fmax);
 	const { first, last, step } = visible(width);
@@ -272,7 +295,8 @@ function draw_spec() {
 	}
 	if ($("show-pitch").checked)
 		track(ctx, width, freq_y, "lime", 2);
-	for (let f = 500; f < fmax; f += 500)
+	const df = label_step(fmax, height, 20);
+	for (let f = df; f < fmax; f += df)
 		label(ctx, f >= 1000 ? f / 1000 + " kHz" : f + " Hz", 4, freq_y(f) + 4);
 	markers(ctx, width, height);
 }
@@ -287,7 +311,7 @@ function draw_mix() {
 	const { ctx, width, height } = setup("mix");
 	if (!result)
 		return;
-	const fmax = Number($("fmax").value);
+	const fmax = fmax_value();
 	const freq_y = f => height * (1 - f / fmax);
 	const { pitch, mix, nmix, mix_edges } = result;
 	const { first, last, step } = visible(width);
@@ -302,8 +326,7 @@ function draw_mix() {
 			ctx.fillRect(x, y0, w + 0.5, y1 - y0);
 		}
 	}
-	/* a label every 500 Hz or a multiple of it, at least 20 pixels apart */
-	const df = 500 * Math.ceil(20 * fmax / height / 500);
+	const df = label_step(fmax, height, 20);
 	for (let f = df; f < fmax; f += df)
 		label(ctx, f >= 1000 ? f / 1000 + " kHz" : f + " Hz", 4, freq_y(f) + 4);
 	markers(ctx, width, height);
@@ -410,7 +433,7 @@ function note(f) {
 
 function draw_inspect() {
 	const { ctx, width, height } = setup("inspect");
-	const fmax = Number($("fmax").value);
+	const fmax = fmax_value();
 	const top = Number($("top").value);
 	const freq_x = f => width * f / fmax;
 	const dB_y = dB => height * (top - dB) / shown_dB;
@@ -423,7 +446,8 @@ function draw_inspect() {
 		ctx.stroke();
 		label(ctx, dB + " dB", 4, dB_y(dB) - 3);
 	}
-	for (let f = 500; f < fmax; f += 500)
+	const df = label_step(fmax, width, 50);
+	for (let f = df; f < fmax; f += df)
 		label(ctx, f >= 1000 ? f / 1000 + " kHz" : f + " Hz", freq_x(f) - 12, height - 4);
 	const t = view.hover >= 0 ? view.hover : playing ? playing.frame : view.mark;
 	if (!result || t < 0 || t >= result.frames) {
@@ -660,7 +684,7 @@ for (const [button, which] of [["play", "original"], ["play-synthesis", "synthes
 	});
 }
 
-/* resample to rate and mix to mono with an offline context */
+/* mix to mono with an offline context at rate, which resamples only what is at another rate */
 async function resample(buffer) {
 	const length = Math.ceil(buffer.duration * rate);
 	const offline = new OfflineAudioContext(1, Math.max(length, 1), rate);
@@ -672,6 +696,18 @@ async function resample(buffer) {
 	return rendered.getChannelData(0);
 }
 
+/* the rate in the header of a WAV file, or zero for anything else */
+function wav_rate(data) {
+	const view = new DataView(data);
+	const text = (pos, length) => String.fromCharCode(...new Uint8Array(data, pos, length));
+	if (data.byteLength < 12 || text(0, 4) != "RIFF" || text(8, 4) != "WAVE")
+		return 0;
+	for (let pos = 12; pos + 8 <= data.byteLength; pos += 8 + view.getUint32(pos + 4, true) + (view.getUint32(pos + 4, true) & 1))
+		if (text(pos, 4) == "fmt ")
+			return pos + 16 <= data.byteLength ? view.getUint32(pos + 12, true) : 0;
+	return 0;
+}
+
 $("file").addEventListener("change", async event => {
 	const file = event.target.files[0];
 	if (!file)
@@ -680,8 +716,11 @@ $("file").addEventListener("change", async event => {
 	try {
 		status("decoding " + file.name + " ..");
 		const data = await file.arrayBuffer();
+		/* a WAV file at the rate of a module stays at its rate, everything else decodes at the rate of the output */
 		const ctx = await audio_context();
-		const buffer = await ctx.decodeAudioData(data);
+		const use = module_rate(wav_rate(data) || ctx.sampleRate);
+		const buffer = await new OfflineAudioContext(1, 1, use).decodeAudioData(data);
+		await load(use);
 		if (buffer.duration > wasm.audio_max() / rate)
 			status("only the first " + wasm.audio_max() / rate + " seconds");
 		analyze(await resample(buffer));
@@ -771,6 +810,8 @@ async function stop_recording() {
 		status("nothing recorded", true);
 		return;
 	}
+	/* the microphone at the rate of the output, which is that of a module, or resampled to the last */
+	await load(context.sampleRate);
 	const buffer = context.createBuffer(1, length, context.sampleRate);
 	let pos = 0;
 	for (const chunk of chunks) {
@@ -868,7 +909,7 @@ show_top();
 show_monotone();
 show_bitrate();
 
-load().then(() => {
+load(rate).then(() => {
 	status("ready: record your voice or open an audio file");
 	draw();
 }).catch(error => status("couldn't load the module: " + error.message, true));

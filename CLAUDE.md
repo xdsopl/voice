@@ -44,20 +44,21 @@ README.md for usage and how it works.
   `Synth` and a `Codec`, and the stand-ins for standard headers it is built with, copied
   from ROBUSTO (see "WebAssembly module").
 - `index.html`: the page. It records from the microphone or opens an audio
-  file, resamples it to 16000 Hz with an `OfflineAudioContext`, runs the
-  module, copies its results and draws the views: the spectrogram with the
+  file, decodes it with an `OfflineAudioContext` at the rate of the module
+  it runs, mixing it to mono, runs the module, copies its results and draws the views: the spectrogram with the
   harmonics, the mix of harmonics and noise of each band of voiced frames
   on the scale of the spectrogram, the pitch with all candidates, the
   energy and voicing, and the spectrum of the frame under the pointer, with
   the mix of that frame in the readout. The page computes the edges of the
-  mix bands on the mel scale as the module does. It plays the original or the
+  mix bands on the mel scale up to `band_limit()` as the module does. It plays the original or the
   synthesis of the module, as analyzed or coded, which it asks for again
   when the monotone or the bitrate changes. It saves the coded bytes as a
   `.voice` file, and opens one by decoding it in the module and analyzing
   the synthesis of what it decoded in place of an original.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
-- `voice_16000.wasm`: the module as GitHub Pages serves it.
+- `voice_44100.wasm`, `voice_48000.wasm`: the modules as GitHub Pages
+  serves them, one for each rate the page analyzes at.
 - `version.js`, `blake2s.js`, `version.mjs`, `check_version.mjs`: the
   version of the page and its check, as in ROBUSTO (see "Building and
   testing").
@@ -79,7 +80,8 @@ make check
 `clang++ -stdlib=libc++ -march=native`. If libc++ is not installed, build with
 `make CXX="g++ -march=native"`. Run `make clean` to remove the native binary.
 
-`make check` runs `check.mjs`: it synthesizes three seconds of a voice of known
+`make check` runs `check.mjs` with each module, `node check.mjs 44100` and
+`node check.mjs 48000`: it synthesizes three seconds of a voice of known
 pitch, a sum of harmonics with a formant, gliding from 80 to 320 Hz, then a
 pause of noise with 60 Hz hum, then a steady 150 Hz, and analyzes it with the
 module. It skips the frames near the edges of the voiced stretches and fails
@@ -107,7 +109,7 @@ listen to a change of the synthesis where you can, or say that you couldn't.
 
 The synthetic voice is easy. Also check a change on real speech of several
 voices, low and high, and with noise and hum: run `analyze` on WAV files at
-16000 Hz before and after, compare the pitch and voicing line by line, and
+44100 or 48000 Hz before and after, compare the pitch and voicing line by line, and
 look at the frames that changed. The page shows why a frame went wrong: the
 candidates the tracker had and the one it took. Recordings used for testing,
 such as LibriSpeech, stay out of the repository.
@@ -168,11 +170,14 @@ so code must:
   so the pitch tracker can look at all frames before it decides any of them.
   Keep it that way: the whole recording is what later coding is meant to
   exploit.
-- The page analyzes at 16000 Hz only, as the browser resamples for free and a
-  voice needs no more. `Voice` takes the rate as a template parameter, and the
-  native program also supports 8000 Hz, as narrow band codecs use, and 44100
-  and 48000 Hz, the rates of most recordings, so they need no resampling. A
-  rate must be a multiple of 100 Hz. Window lengths follow from the rate,
+- The page analyzes at 44100 or 48000 Hz, the rates of most recordings and
+  audio devices, so they need no resampling: a module for each, built from
+  the same source with `-DRATE=`, loaded the first time it is needed. A WAV
+  file at one of them stays at its rate, other files decode at the rate of
+  the output, and the microphone records at it, either resampled to 48000 Hz
+  when the rate is another. `Voice` takes the rate as a template parameter,
+  and the native program also supports 8000 and 16000 Hz, as narrow and wide
+  band codecs use. A rate must be a multiple of 100 Hz. Window lengths follow from the rate,
   and FFT lengths are the next of only the factors 2, 3, 5 and 7, which the
   mixed radix FFT of `dsp` handles: 40 ms is a whole number of samples at all
   these rates, 3528 = 2^3 3^2 7^2 at 44100 Hz and 3840 = 2^8 3 5 at 48000 Hz
@@ -182,7 +187,8 @@ so code must:
   recordings resampled from 16000 Hz keep their pitch within about 0.1 to 0.5
   cents in the median, and all but 0 to 4 frames their voicing, and the
   synthesis below 7 kHz differs from the one at 16000 Hz by less than 0.1 dB
-  per kHz.
+  per kHz. The codec codes the number of frames, not of samples, so a voice
+  coded at one rate decodes at any other.
 - The pitch search covers 50 to 500 Hz. The normalized cross correlation
   compares 25 ms with the same 25 ms up to 20 ms later, via FFTs of at least
   that length, with the energies of both slid along the lags. Peaks of
@@ -397,7 +403,7 @@ so code must:
   not become a wasm import that only fails when the browser loads the module.
 - `Voice` builds its window in its constructor, so the page calls the exported
   `__wasm_call_ctors` once after instantiating.
-- No heap. The `Voice` and the `Synth` are statics of the module, about 20
+- No heap. The `Voice` and the `Synth` are statics of the module, about 50
   MB of zeros that the module doesn't store, as wasm-ld sizes the initial
   memory for them. Exported functions return the constants, such as
   `sample_rate()` and `bin_count()`, and the addresses of the buffers, such
@@ -407,6 +413,9 @@ so code must:
   number of frames or -1, and copies what it needs with `slice()`, so the
   next analysis can't change what it shows. `synthesize(monotone)` works on
   the latest analysis and returns the number of samples in `synthesis()`.
+  The page keeps the analysis of one module at a time and switches modules
+  only once it has the samples for the next, so a failed open keeps the
+  analysis it had with the module that made it.
 - `quirks/` holds minimal stand-ins for the standard headers that `dsp`
   includes, found first with `-Iquirks`, as in ROBUSTO. They define only what
   the code uses, in namespace `std`, and map math to the `__builtin_*`
