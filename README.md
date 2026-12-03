@@ -1,8 +1,8 @@
 ### VOICE analyzer
 
 Analyzes a whole recording of a voice the way a harmonic speech codec sees it: the pitch, the voicing, the energy and the amplitude of each harmonic every 10 ms, and shows them over a spectrogram.
-It also synthesizes the voice back from that analysis, as it is or with all of it at one pitch, a monotone.
-No quantization and no compression yet: this is the analysis and synthesis of a codec, for looking at and playing with voices, and for later experiments with coding.
+It also synthesizes the voice back from that analysis, as it is or with all of it at one pitch, a monotone, or from what a decoder gets of the voice coded into as few as 500 bits per second.
+This is the analysis and synthesis of a codec, for looking at and playing with voices, and for experiments with coding.
 
 The analysis is C++ compiled to WebAssembly, without Emscripten and without libc, and the page around it is plain JavaScript, like [ROBUSTO](https://github.com/aicodix/robusto).
 
@@ -37,13 +37,19 @@ With a second file name, it also writes the synthesis from the analysis as a 32 
 ./analyze voice.wav robot.wav 140
 ```
 
+And with a bitrate after the pitch, the synthesis from the voice coded with at most that many bits per second, here as analyzed at 1200 bits per second:
+
+```
+./analyze voice.wav coded.wav 0 1200
+```
+
 Convert other files with sox or ffmpeg, for example:
 
 ```
 sox input.ogg -c 1 -r 16000 -b 16 voice.wav
 ```
 
-`make check` runs `check.mjs` with Node.js: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed and at a monotone of 120 Hz, and checks that it gives the same voicing and energy, and the same pitch or the monotone. Then `check_version.mjs` checks the version of the page.
+`make check` runs `check.mjs` with Node.js: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz and coded with 1000 bits per second, and checks that it gives the same voicing and energy, and the same pitch or the monotone. Then `check_version.mjs` checks the version of the page.
 
 ### How it works
 
@@ -54,11 +60,12 @@ sox input.ogg -c 1 -r 16000 -b 16 voice.wav
 * A smooth envelope of 32 values per frame, in bands of equal width on the mel scale, describes both kinds of frame: the curve through the harmonics of voiced frames, and the power spectrum of unvoiced ones, as a density, so a harmonic counts as its power spread over the pitch.
 * The synthesis uses only the pitch and the envelope. It sums the harmonics of voiced frames with a fixed random phase each, their amplitudes from the envelope, with the pitch and the amplitudes linear from one frame to the next, and fades them in and out next to unvoiced frames. Unvoiced frames get noise with their envelope, 40 ms of it overlap added with a sine window.
 * For a monotone, the harmonics at the new pitch take their amplitudes from the same envelope, so the vowels stay where they were while the pitch doesn't move.
+* The codec codes the whole recording at once: the voicing as runs, the pitch in eighths of a semitone as changes, and the envelope, as an image of 32 bands by the frames, with the CDF 9/7 wavelet over time and over frequency, its coefficients in bit planes from coarse to fine as in [xdsopl/dwt](https://github.com/xdsopl/dwt). Cutting the bit planes anywhere sets the bitrate, and the decoder gets as much of the envelope as there is.
 
 ### The page
 
 Record from the microphone or open an audio file, which the browser resamples to 16000 Hz, up to 60 seconds.
 The views show the spectrogram with the harmonics, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.
-Play the original or the synthesis, with or without a monotone, which starts at the median pitch of the voice, and save either as WAV.
+Play the original or the synthesis, with or without a monotone, which starts at the median pitch of the voice, as analyzed or coded with 500 to 4000 bits per second, and save either as WAV.
 The footer shows the version of the page, a fingerprint of the files it runs from: in a checkout, `node version.mjs` prints the same, and `node version.mjs` with a fingerprint finds the commits that have it.

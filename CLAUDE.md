@@ -4,10 +4,10 @@ VOICE, a C++17 voice analyzer: it analyzes a whole recording the way a
 harmonic speech codec sees it, with the pitch, the voicing, the energy and the
 amplitude of each harmonic every 10 ms, and shows them over a spectrogram in
 the browser, and synthesizes the voice back from that, as it was or at one
-pitch, a monotone. There is no quantization and no compression yet: this is
-the analysis and synthesis of a harmonic codec, for looking at and playing
-with voices, and for later experiments with coding. See README.md for usage
-and how it works.
+pitch, a monotone, or from what a decoder gets of the voice coded into a
+given number of bits: this is the analysis and synthesis of a harmonic codec,
+for looking at and playing with voices, and for experiments with coding. See
+README.md for usage and how it works.
 
 ## Layout
 
@@ -23,21 +23,29 @@ and how it works.
   `harmonics()`, with their amplitudes for the pitch to synthesize from the
   smooth envelope in `envelope()`, and noise with the smooth envelope for
   unvoiced frames in `noise()`.
+- `codec.hh`: the `Codec` struct, which codes the voicing, the pitch and the
+  smooth envelope of a `Voice` into its `data` in `encode()`, the
+  coefficients of the envelope in bit planes, and gets them back into a
+  `Voice` in `decode()`, from as many of the bytes as there are.
+- `cdf97.hh`, `bits.hh`: the CDF 9/7 wavelet by lifting, and the bit writer
+  and reader, the adaptive Rice coding of integers and the run lengths of
+  zero bits, ported from [xdsopl/dwt](https://github.com/xdsopl/dwt).
 - `analyze.cc`: the native program, which reads a WAV file at 8000 or
   16000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
   Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics.
   Given an output file and optionally a monotone in Hz, it also writes the
-  synthesis as a 32 bit float WAV.
-- `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice` and a
-  `Synth`, and the stand-ins for standard headers it is built with, copied
+  synthesis as a 32 bit float WAV, and given a bitrate after the monotone,
+  the synthesis from the voice coded into that many bits per second.
+- `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice`, a
+  `Synth` and a `Codec`, and the stand-ins for standard headers it is built with, copied
   from ROBUSTO (see "WebAssembly module").
 - `index.html`: the page. It records from the microphone or opens an audio
   file, resamples it to 16000 Hz with an `OfflineAudioContext`, runs the
   module, copies its results and draws the views: the spectrogram with the
   harmonics, the pitch with all candidates, the energy and voicing, and the
   spectrum of the frame under the pointer. It plays the original or the
-  synthesis of the module, which it asks for again when the monotone
-  changes.
+  synthesis of the module, as analyzed or coded, which it asks for again
+  when the monotone or the bitrate changes.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
 - `voice_16000.wasm`: the module as GitHub Pages serves it.
@@ -71,7 +79,9 @@ cents or any frame of noise or hum is voiced. It also writes the samples as a
 float WAV for the native `analyze` and fails if more than 1% of the frames
 differ between the two, by voicing or by more than 1% of the pitch. With
 `KEEP_WAV=name.wav` it keeps that WAV. Then it analyzes the synthesis of the
-module, as analyzed and at a monotone of 120 Hz, and fails if more than 2% of
+module, as analyzed, at a monotone of 120 Hz and coded with 1000 bits per
+second, and fails if the coded voice takes more bytes than that, if decoding
+it for the synthesis changes the analysis, if more than 2% of
 the frames change voicing, any voiced frame is off by more than 50 cents from
 the analyzed pitch or the monotone, or the median energy of the voiced frames
 moved by more than 1 dB. It skips the frames near a change of voicing and the
@@ -216,6 +226,32 @@ so code must:
   of the same power in a mean of dB. Against the synthesis from the
   harmonics themselves, 32 bands lose about 1 to 2 dB median, more on low
   voices, and 24 bands up to about 0.8 dB more.
+- The codec codes the whole recording at once, into at most as many bytes as
+  the bitrate allows over its length. The voicing goes as alternating runs
+  of unvoiced and voiced frames, the pitch of each voiced run in eighths of a
+  semitone, first its value, then its changes, all as adaptive Rice codes:
+  about 200 to 300 bits per second of speech. The envelope minus its mean,
+  rounded to a dB, goes through the CDF 9/7 wavelet over the frames of each
+  band and then over the bands of each frame, while there are at least eight,
+  a tensor product: the changes over time and over frequency differ too
+  much in scale for the square subbands of an image, which cost about 10%
+  more. The coefficients, in steps of a quarter dB with a dead zone around
+  zero, go in bit planes from the most significant down, each plane through
+  all subbands from coarse to fine, as in xdsopl/dwt: the run lengths of the
+  coefficients that become significant, with their signs, then a bit more
+  of each that already was. Cutting this anywhere is what sets the bitrate,
+  so the decoder gets the coarse envelope first. The finest subband over time
+  counts in steps twice as large and the next in steps of the square root of
+  two: the quickest changes are heard the least, and that saves 15 to 20% at
+  the same distance of the spectra. The decoder puts what it lacks of a
+  coefficient at 0.375 of the uncertain step, a little below the middle.
+- At 1200 bits per second, the spectra of the synthesis from the decoded
+  voice are about 0.8 to 1 dB further from the original than those of the
+  synthesis as analyzed, measured as for the envelope, at 2000 bits per second
+  about 0.4 to 0.5 dB, and at 800 about 1.3 to 2 dB. A model of the neighbours of each coefficient, with an ideal
+  adaptive coder, cost more than it saved on recordings this short, and a
+  floor under the envelope, against the bits spent on silence, took the quiet
+  frames with it.
 - Voicing is all or nothing per frame: voiced frames get only harmonics and
   unvoiced ones only noise, so breathy and fricative parts of voiced sounds
   are missing.

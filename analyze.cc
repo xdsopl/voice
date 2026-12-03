@@ -9,11 +9,12 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 #include <cstdlib>
 #include "voice.hh"
 #include "synth.hh"
+#include "codec.hh"
 #include "wav.hh"
 #include "pcm.hh"
 
 template <typename value, typename cmplx, int rate>
-int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone)
+int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, int bitrate)
 {
 	typedef Voice<value, cmplx, rate> voice_type;
 	auto *voice = new voice_type();
@@ -47,6 +48,18 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone)
 			<< " " << voice->harm_count[t] << std::endl;
 	}
 	std::cerr << "frames: " << frames << ", voiced: " << voiced << std::endl;
+	if (output_name && bitrate > 0) {
+		// the synthesis from what a decoder gets from bitrate bits per second, at most
+		auto *codec = new Codec<value, cmplx, rate>();
+		int capacity = int((long long)bitrate * length / rate / 8);
+		int bytes = codec->encode(*voice, value(0.25), capacity);
+		std::cerr << "coded: " << bytes << " bytes, " << int((long long)bytes * 8 * rate / std::max(length, 1)) << " bits per second" << std::endl;
+		if (!codec->decode(voice, bytes)) {
+			std::cerr << "too few bits to decode" << std::endl;
+			return 1;
+		}
+		delete codec;
+	}
 	if (output_name) {
 		auto *synth = new Synth<value, cmplx, rate>();
 		synth->synthesize(*voice, monotone);
@@ -60,14 +73,16 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone)
 
 int main(int argc, char **argv)
 {
-	if (argc < 2 || argc > 4) {
-		std::cerr << "usage: " << argv[0] << " INPUT.wav [OUTPUT.wav [MONOTONE]]" << std::endl;
+	if (argc < 2 || argc > 5) {
+		std::cerr << "usage: " << argv[0] << " INPUT.wav [OUTPUT.wav [MONOTONE [BITRATE]]]" << std::endl;
 		std::cerr << "prints a line per 10 ms: seconds, pitch in Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics" << std::endl;
-		std::cerr << "and writes the synthesis to OUTPUT.wav, with all voiced frames at MONOTONE Hz if given" << std::endl;
+		std::cerr << "and writes the synthesis to OUTPUT.wav, with all voiced frames at MONOTONE Hz if not zero," << std::endl;
+		std::cerr << "from the voice coded with at most BITRATE bits per second if given" << std::endl;
 		return 1;
 	}
 	const char *output_name = argc > 2 ? argv[2] : nullptr;
 	float monotone = argc > 3 ? std::atof(argv[3]) : 0;
+	int bitrate = argc > 4 ? std::atoi(argv[4]) : 0;
 	const char *input_name = argv[1];
 	if (input_name[0] == '-' && input_name[1] == 0)
 		input_name = "/dev/stdin";
@@ -80,9 +95,9 @@ int main(int argc, char **argv)
 	typedef DSP::Complex<value> cmplx;
 	switch (input_file.rate()) {
 	case 8000:
-		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone);
+		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone, bitrate);
 	case 16000:
-		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone);
+		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone, bitrate);
 	}
 	std::cerr << "Unsupported sample rate " << input_file.rate() << ", only 8000 and 16000 Hz." << std::endl;
 	return 1;
