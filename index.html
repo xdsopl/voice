@@ -30,11 +30,18 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <label>open audio <input type="file" id="file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a,.webm"></label>
 </p>
 <p>
-<button id="play" disabled>play</button>
+<button id="play" disabled>play original</button>
 <button id="save" disabled>save WAV</button>
 <span class="legend">click a view to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom, double click to see all</span>
 </p>
 <p id="status">loading ..</p>
+<fieldset>
+<legend>synthesis from the analysis</legend>
+<button id="play-synthesis" disabled>play synthesis</button>
+<button id="save-synthesis" disabled>save WAV</button>
+<label><input type="checkbox" id="monotone"> monotone</label>
+<label>at <input type="range" id="monotone-pitch" min="50" max="400" value="140"> <span id="monotone-value"></span></label>
+</fieldset>
 <fieldset>
 <legend>views</legend>
 <label>up to <select id="fmax"><option value="2000">2 kHz</option><option value="4000" selected>4 kHz</option><option value="8000">8 kHz</option></select></label>
@@ -117,7 +124,13 @@ function analyze(samples) {
 	view.mark = 0;
 	view.hover = -1;
 	paint_spectrogram();
-	$("play").disabled = $("save").disabled = false;
+	result.synthesis = null;
+	/* the monotone starts at the median pitch of the voice */
+	const voiced_pitch = result.pitch.filter(f => f > 0).sort((a, b) => a - b);
+	if (voiced_pitch.length)
+		$("monotone-pitch").value = Math.round(voiced_pitch[voiced_pitch.length >> 1]);
+	show_monotone();
+	$("play").disabled = $("save").disabled = $("play-synthesis").disabled = $("save-synthesis").disabled = false;
 	status((length / rate).toFixed(2) + " s, " + frames + " frames, " + voiced + " voiced, analyzed in " + time.toFixed(0) + " ms");
 	draw();
 }
@@ -462,7 +475,7 @@ for (const name of ["spec", "pitch", "level"]) {
 		if (drag && !drag.moved && result) {
 			view.mark = Math.round(Math.min(Math.max(frame_at(event), 0), result.frames - 1));
 			if (playing)
-				play();
+				play(playing.which);
 		}
 		drag = null;
 		draw();
@@ -502,31 +515,45 @@ function audio_context() {
 	return context.resume().then(() => context);
 }
 
+/* the synthesis of the module from the latest analysis, kept until the monotone changes */
+function synthesis() {
+	const monotone = $("monotone").checked ? Number($("monotone-pitch").value) : 0;
+	if (!result.synthesis || result.synthesis.monotone != monotone) {
+		const length = wasm.synthesize(monotone);
+		const samples = new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice();
+		result.synthesis = { monotone, samples };
+	}
+	return result.synthesis.samples;
+}
+
+const play_labels = { original: "play original", synthesis: "play synthesis" };
 function stop_playing() {
 	if (!playing)
 		return;
 	playing.source.onended = null;
 	playing.source.stop();
+	$(playing.button).textContent = play_labels[playing.which];
 	playing = null;
-	$("play").textContent = "play";
 	draw();
 }
 
-async function play() {
+async function play(which) {
 	stop_playing();
 	if (!result)
 		return;
+	const samples = which == "synthesis" ? synthesis() : result.samples;
 	const ctx = await audio_context();
-	const buffer = ctx.createBuffer(1, result.samples.length, rate);
-	buffer.copyToChannel(result.samples, 0);
+	const buffer = ctx.createBuffer(1, samples.length, rate);
+	buffer.copyToChannel(samples, 0);
 	const source = ctx.createBufferSource();
 	source.buffer = buffer;
 	source.connect(ctx.destination);
 	const offset = view.mark / 100;
 	source.start(0, offset);
-	playing = { source, start: ctx.currentTime, offset, frame: view.mark };
+	const button = which == "synthesis" ? "play-synthesis" : "play";
+	playing = { source, start: ctx.currentTime, offset, frame: view.mark, which, button };
 	source.onended = stop_playing;
-	$("play").textContent = "pause";
+	$(button).textContent = "pause";
 	const follow = () => {
 		if (!playing || playing.source != source)
 			return;
@@ -542,14 +569,18 @@ async function play() {
 	follow();
 }
 
-$("play").addEventListener("click", () => {
-	if (playing) {
-		view.mark = playing.frame;
-		stop_playing();
-	} else {
-		play();
-	}
-});
+for (const [button, which] of [["play", "original"], ["play-synthesis", "synthesis"]]) {
+	$(button).addEventListener("click", () => {
+		if (playing && playing.which == which) {
+			view.mark = playing.frame;
+			stop_playing();
+		} else {
+			if (playing)
+				view.mark = playing.frame;
+			play(which);
+		}
+	});
+}
 
 /* resample to rate and mix to mono with an offline context */
 async function resample(buffer) {
@@ -652,10 +683,8 @@ async function stop_recording() {
 $("stop").addEventListener("click", stop_recording);
 
 /* 16 bit PCM */
-$("save").addEventListener("click", () => {
-	if (!result)
-		return;
-	const samples = result.samples, bytes = new ArrayBuffer(44 + 2 * samples.length), view = new DataView(bytes);
+function save_wav(samples, name) {
+	const bytes = new ArrayBuffer(44 + 2 * samples.length), view = new DataView(bytes);
 	const text = (pos, str) => { for (let i = 0; i < str.length; ++i) view.setUint8(pos + i, str.charCodeAt(i)); };
 	text(0, "RIFF");
 	view.setUint32(4, 36 + 2 * samples.length, true);
@@ -674,10 +703,34 @@ $("save").addEventListener("click", () => {
 		view.setInt16(44 + 2 * i, Math.round(32767 * Math.min(Math.max(samples[i], -1), 1)), true);
 	const link = document.createElement("a");
 	link.href = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
-	link.download = "voice.wav";
+	link.download = name;
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+$("save").addEventListener("click", () => {
+	if (result)
+		save_wav(result.samples, "voice.wav");
 });
+$("save-synthesis").addEventListener("click", () => {
+	if (result)
+		save_wav(synthesis(), $("monotone").checked ? "monotone.wav" : "synthesis.wav");
+});
+
+function show_monotone() {
+	const f = Number($("monotone-pitch").value);
+	$("monotone-value").textContent = f + " Hz " + note(f).split(" ")[0];
+}
+/* a change of the monotone while the synthesis plays goes on from where it is */
+function monotone_changed() {
+	show_monotone();
+	if (playing && playing.which == "synthesis") {
+		view.mark = playing.frame;
+		play("synthesis");
+	}
+}
+$("monotone-pitch").addEventListener("input", show_monotone);
+$("monotone-pitch").addEventListener("change", monotone_changed);
+$("monotone").addEventListener("change", monotone_changed);
 
 function show_top() {
 	$("top-value").textContent = $("top").value + " dB";
@@ -691,6 +744,7 @@ for (const id of ["fmax", "show-harmonics", "show-pitch", "show-candidates"])
 	$(id).addEventListener("change", draw);
 window.addEventListener("resize", draw);
 show_top();
+show_monotone();
 
 load().then(() => {
 	status("ready: record your voice or open an audio file");
