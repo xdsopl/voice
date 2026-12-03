@@ -159,6 +159,25 @@ for (const [monotone, bitrate] of [[0, 0], [120, 0], [0, 1000]]) {
 		++failed;
 }
 
+/* a coded voice opened again: decoding the bytes alone has to synthesize the same samples as from the analysis they were
+   coded from, and something else than a coded voice has to fail */
+{
+	new Float32Array(wasm.memory.buffer, wasm.audio(), length).set(samples);
+	wasm.analyze(length);
+	const bytes = wasm.encode(1000);
+	const coded = new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).slice();
+	const count = wasm.synthesize_coded(0, bytes);
+	const expected = new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).slice();
+	new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(coded);
+	const decoded = wasm.decode(bytes);
+	const same = decoded == count && new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).every((v, i) => v == expected[i]);
+	new Uint8Array(wasm.memory.buffer, wasm.coded(), 4).set([0x52, 0x49, 0x46, 0x46]);
+	const wrong = wasm.decode(4);
+	console.log("decoded: " + bytes + " bytes, " + (same ? "same synthesis" : "different synthesis") + ", " + (wrong < 0 ? "RIFF refused" : "RIFF decoded"));
+	if (!same || wrong >= 0)
+		++failed;
+}
+
 if (failed) {
 	console.log("check failed");
 	process.exit(1);

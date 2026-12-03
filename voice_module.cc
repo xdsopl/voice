@@ -110,6 +110,20 @@ int encode(int bitrate)
 __attribute__((visibility("default")))
 unsigned char *coded() { return codec.data; }
 
+/* the most bytes coded() holds */
+__attribute__((visibility("default")))
+int coded_max() { return codec.bytes_max; }
+
+/* decode the first bytes of coded(), written by JavaScript, and synthesize them as they are, returns the number of samples
+   in synthesis(), or -1 when they are too few or no voice, the analysis is lost and wants the synthesis analyzed */
+__attribute__((visibility("default")))
+int decode(int bytes)
+{
+	if (!codec.decode(&voice, bytes))
+		return -1;
+	return synth.synthesize(voice, 0);
+}
+
 /* synthesize like synthesize() from the first bytes of coded() instead, returns the number of samples in synthesis(),
    or -1 when they are too few, the analysis stays as it was */
 __attribute__((visibility("default")))

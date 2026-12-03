@@ -28,6 +28,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <button id="record">record</button>
 <button id="stop" disabled>stop</button>
 <label>open audio <input type="file" id="file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a,.webm"></label>
+<label>open coded <input type="file" id="coded-file" accept=".voice"></label>
 </p>
 <p>
 <button id="play" disabled>play original</button>
@@ -43,6 +44,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <label>at <input type="range" id="monotone-pitch" min="50" max="400" value="140"> <span id="monotone-value"></span></label>
 <label><input type="checkbox" id="coded"> coded</label>
 <label>with <input type="range" id="bitrate" min="0" max="30" value="13"> <span id="bitrate-value"></span></label>
+<button id="save-coded" disabled>save coded</button>
 </fieldset>
 <fieldset>
 <legend>views</legend>
@@ -135,7 +137,7 @@ function analyze(samples) {
 		$("monotone-pitch").value = Math.round(voiced_pitch[voiced_pitch.length >> 1]);
 	show_monotone();
 	show_bitrate();
-	$("play").disabled = $("save").disabled = $("play-synthesis").disabled = $("save-synthesis").disabled = false;
+	$("play").disabled = $("save").disabled = $("play-synthesis").disabled = $("save-synthesis").disabled = $("save-coded").disabled = false;
 	status((length / rate).toFixed(2) + " s, " + frames + " frames, " + voiced + " voiced, analyzed in " + time.toFixed(0) + " ms");
 	draw();
 }
@@ -649,6 +651,28 @@ $("file").addEventListener("change", async event => {
 	event.target.value = "";
 });
 
+/* a coded voice: what the decoder gets of it, synthesized, takes the place of the original, analyzed like any audio */
+$("coded-file").addEventListener("change", async event => {
+	const file = event.target.files[0];
+	if (!file)
+		return;
+	stop_playing();
+	try {
+		const data = new Uint8Array(await file.arrayBuffer());
+		const bytes = Math.min(data.length, wasm.coded_max());
+		new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(data.subarray(0, bytes));
+		const length = wasm.decode(bytes);
+		if (length < 0)
+			throw new Error("not a coded voice, or too little of one");
+		const samples = new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice();
+		analyze(samples);
+		status("decoded " + bytes + " bytes, " + Math.round(8 * bytes * rate / Math.max(length, 1)) + " bit/s, " + $("status").textContent);
+	} catch (error) {
+		status("couldn't open " + file.name + ": " + error.message, true);
+	}
+	event.target.value = "";
+});
+
 let tap_module;
 $("record").addEventListener("click", async () => {
 	stop_playing();
@@ -746,6 +770,17 @@ function save_wav(samples, name) {
 $("save").addEventListener("click", () => {
 	if (result)
 		save_wav(result.samples, "voice.wav");
+});
+/* the bytes of the voice coded at the bitrate, as the decoder reads them */
+$("save-coded").addEventListener("click", () => {
+	if (!result)
+		return;
+	const bits = bitrate(), bytes = wasm.encode(bits);
+	const link = document.createElement("a");
+	link.href = URL.createObjectURL(new Blob([new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).slice()], { type: "application/octet-stream" }));
+	link.download = "voice_" + bits + ".voice";
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
 $("save-synthesis").addEventListener("click", () => {
 	if (result)

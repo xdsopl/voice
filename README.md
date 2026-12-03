@@ -49,7 +49,7 @@ Convert other files with sox or ffmpeg, for example:
 sox input.ogg -c 1 -r 16000 -b 16 voice.wav
 ```
 
-`make check` runs `check.mjs` with Node.js: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz and coded with 1000 bits per second, and checks that it gives the same voicing and energy, and the same pitch or the monotone. Then `check_version.mjs` checks the version of the page.
+`make check` runs `check.mjs` with Node.js: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz and coded with 1000 bits per second, and checks that it gives the same voicing and energy, and the same pitch or the monotone, and that decoding the coded bytes alone synthesizes the same. Then `check_version.mjs` checks the version of the page.
 
 ### How it works
 
@@ -68,4 +68,5 @@ Record from the microphone or open an audio file, which the browser resamples to
 The views show the spectrogram with the harmonics, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.
 Play the original or the synthesis, with or without a monotone, which starts at the median pitch of the voice, as analyzed or coded with 500 to 4000 bits per second, and save either as WAV.
+Save the coded voice as a `.voice` file of just those bytes, and open such a file to hear and see what a decoder gets of it: the page synthesizes it and analyzes that synthesis in place of an original, so saving it coded again codes the coded voice once more.
 The footer shows the version of the page, a fingerprint of the files it runs from: in a checkout, `node version.mjs` prints the same, and `node version.mjs` with a fingerprint finds the commits that have it.

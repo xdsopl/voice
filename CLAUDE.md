@@ -46,7 +46,9 @@ README.md for usage and how it works.
   harmonics, the pitch with all candidates, the energy and voicing, and the
   spectrum of the frame under the pointer. It plays the original or the
   synthesis of the module, as analyzed or coded, which it asks for again
-  when the monotone or the bitrate changes.
+  when the monotone or the bitrate changes. It saves the coded bytes as a
+  `.voice` file, and opens one by decoding it in the module and analyzing
+  the synthesis of what it decoded in place of an original.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
 - `voice_16000.wasm`: the module as GitHub Pages serves it.
@@ -88,7 +90,9 @@ the analyzed pitch or the monotone, or the median energy of the voiced frames
 moved by more than 1 dB. It skips the frames near a change of voicing and the
 pause with hum there: the synthesis turns the hum into noise with the
 spectrum the analysis saw, whose skirt above 100 Hz the pitch search takes
-for a weak voice.
+for a weak voice. Last, it fails if decoding the coded bytes alone, as the
+page does for a `.voice` file, synthesizes other samples than decoding them
+next to the analysis they came from, or if the start of a WAV file decodes.
 
 Analyzing a synthesis again is the way to check the synthesis without
 listening: on real voices, about 96 to 98% of the frames keep their voicing,
