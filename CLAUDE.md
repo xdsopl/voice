@@ -40,6 +40,9 @@ and how it works.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
 - `voice_16000.wasm`: the module as GitHub Pages serves it.
+- `version.js`, `blake2s.js`, `version.mjs`, `check_version.mjs`: the
+  version of the page and its check, as in ROBUSTO (see "Building and
+  testing").
 
 The only dependency is [aicodix/dsp](https://github.com/aicodix/dsp), a sibling
 checkout found by `-I../dsp`, for the FFT, the windows, the biquads,
@@ -97,8 +100,17 @@ microphone.
 GitHub Pages serves the root of the repository as it is, on
 https://xdsopl.github.io/voice/, without a build step: the page and the
 module, which is committed for that. Every push of them changes the public
-page. The maintainer rebuilds and commits the module: don't commit it, even if
-a build changes it.
+page. As the page can't know its commit, its footer shows a fingerprint of
+the files it runs from, worked out by `version.js` once the page has loaded:
+the first 4 bytes of BLAKE2s (`blake2s.js`, from ROBUSTO) over the name,
+length and bytes of each file in its `page_files`, in that order. Unlike
+ROBUSTO, the page has no service worker and doesn't work offline, so the list
+lives in `version.js` itself. A file the page loads has to be listed there,
+or the fingerprint misses it. `node version.mjs` prints the fingerprint of a
+checkout, `node version.mjs 3f9a1c2b` the commits that have it, and
+`check_version.mjs`, run by `make check`, checks the list against what the
+page loads and that the page and the checkout agree. The maintainer rebuilds
+and commits the module: don't commit it, even if a build changes it.
 
 Everything is compiled with `-std=c++17 -O3 -ffast-math -fno-exceptions -fno-rtti`,
 so code must:

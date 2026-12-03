@@ -26,6 +26,7 @@ voice_%.wasm: voice_module.cc voice.hh synth.hh $(QUIRKS)
 
 check: analyze voice_16000.wasm
 	node check.mjs
+	node check_version.mjs
 
 .PHONY: webserver
 
