@@ -238,7 +238,15 @@ so code must:
   changes: about 160 to 210 bits per second of speech. Eighths of a semitone
   took 40 to 60 bits per second more, while the pitch of the synthesis
   analyzed again moved only about a cent more in the median with quarters,
-  less than the synthesis itself moves it, so the envelope gets those bits. The envelope minus its mean,
+  less than the synthesis itself moves it, so the envelope gets those bits.
+  Smoothing the log of the pitch within each voiced run before coding, by a
+  median of 3 or 5, a binomial of 3 or 5 or both, saved only 11 to 35 bits
+  per second, didn't bring the spectra at a given bitrate any closer, and
+  moved the pitch of the synthesis analyzed again further, up to 2 cents in
+  the median and more at the 95th percentile. Keeping the step of the frame
+  before while the pitch stays within 0.7 or 0.9 of a step saved 3 to 10.
+  At quarters of a semitone, the changes are the voice moving, not the
+  tracker jittering. The envelope minus its mean,
   rounded to a dB, goes through the CDF 9/7 wavelet over the frames of each
   band and then over the bands of each frame, while there are at least eight,
   a tensor product: the changes over time and over frequency differ too
