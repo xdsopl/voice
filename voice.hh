@@ -43,6 +43,8 @@ struct Voice
 	static const int bins = spec_fft / 2;
 	static const int harm_max = rate / 2 / f0_min;
 	static const int cand_max = 8;
+	// the smooth envelope of each frame: its density in bands of equal width on the mel scale, from 0 Hz to half the rate
+	static const int bands = 32;
 	static const int states = cand_max + 1;
 	// the spectrogram maps this many dB below a full scale sine to 0 .. 255
 	static constexpr value spec_range = 100;
@@ -99,6 +101,11 @@ struct Voice
 	// the amplitude in dB of a full scale sine of each harmonic of voiced frames
 	value harmonics[frames_max * harm_max];
 	unsigned char spectrogram[frames_max * bins];
+	// the edges and the centers of the bands in Hz
+	value band_edge[bands + 1], band_center[bands];
+	// the smooth envelope of each frame in dB, on the scale of the spectrogram: what a bin of noise of that density shows,
+	// so a harmonic of amplitude A at pitch f0 counts as noise spread over f0 Hz around it
+	value envelope[frames_max * bands];
 
 	Voice() : length(0), frames(0)
 	{
@@ -108,6 +115,37 @@ struct Voice
 			win_sum += win[i];
 			win_pow += win[i] * win[i];
 		}
+		const value top = mel(rate / 2);
+		for (int i = 0; i <= bands; ++i)
+			band_edge[i] = imel(top * i / bands);
+		for (int i = 0; i < bands; ++i)
+			band_center[i] = imel(top * (i + value(0.5)) / bands);
+	}
+	static value mel(value f)
+	{
+		// 2595 * log10(1 + f / 700)
+		return value(2595 * 0.30102999566398119521) * DSP::log2(1 + f / 700);
+	}
+	static value imel(value m)
+	{
+		return 700 * (DSP::exp10(m / 2595) - 1);
+	}
+	// what the envelope shows above the amplitude in dB of a harmonic at pitch f0
+	value density(value f0) const
+	{
+		return dB(win_pow * rate / (f0 * win_sum * win_sum));
+	}
+	// the envelope of frame t at f Hz, linear in dB on the mel scale between the centers of the bands
+	value envelope_at(int t, value f) const
+	{
+		const value *env = envelope + t * bands;
+		if (f <= band_center[0])
+			return env[0];
+		if (f >= band_center[bands - 1])
+			return env[bands - 1];
+		value x = mel(f) * bands / mel(rate / 2) - value(0.5);
+		int i = std::min(std::max(int(x), 0), bands - 2);
+		return env[i] + (x - i) * (env[i + 1] - env[i]);
 	}
 	value sample(int i)
 	{
@@ -249,6 +287,55 @@ struct Voice
 		}
 		harm_count[t] = count;
 	}
+	// the measured harmonics of frame t at f Hz on the scale of the envelope, linear in dB from one harmonic to the next
+	value harmonic_at(int t, value f) const
+	{
+		value f0 = pitch[t];
+		int count = harm_count[t];
+		const value *amp = harmonics + t * harm_max;
+		value x = f / f0 - 1;
+		int i = int(x);
+		value v;
+		if (x <= 0)
+			v = amp[0];
+		else if (i >= count - 1)
+			v = amp[count - 1];
+		else
+			v = amp[i] + (x - i) * (amp[i + 1] - amp[i]);
+		return v + density(f0);
+	}
+	// the envelope of the frame: the mean in dB of the density in each band, of the curve through the harmonics of
+	// voiced frames and of the power spectrum of unvoiced ones
+	void smooth(int t)
+	{
+		value *env = envelope + t * bands;
+		const value bin = value(rate) / spec_fft;
+		const value scale = 4 / (win_sum * win_sum);
+		bool voiced = pitch[t] > 0 && harm_count[t] > 0;
+		for (int i = 0; i < bands; ++i) {
+			int lo = int(band_edge[i] / bin + value(0.5));
+			int hi = std::min(int(band_edge[i + 1] / bin + value(0.5)), bins);
+			// a band narrower than a bin takes the bin of its center
+			if (lo >= hi) {
+				lo = std::min(int(band_center[i] / bin + value(0.5)), bins - 1);
+				hi = lo + 1;
+			}
+			value sum = 0;
+			for (int k = lo; k < hi; ++k)
+				sum += voiced ? harmonic_at(t, k * bin) : dB(scale * power[k]);
+			env[i] = sum / (hi - lo);
+		}
+		// the mean in dB keeps the shape but loses power where a band has peaks and valleys,
+		// so shift the whole envelope until it has the power of the frame
+		value have = 0, want = 0;
+		for (int k = 1; k < bins; ++k) {
+			have += DSP::exp10(envelope_at(t, k * bin) / 10);
+			want += voiced ? DSP::exp10(harmonic_at(t, k * bin) / 10) : scale * power[k];
+		}
+		value shift = dB(want) - dB(have);
+		for (int i = 0; i < bands; ++i)
+			env[i] += shift;
+	}
 	value lag_cost(value lag, value corr)
 	{
 		return 1 - corr * (1 - lag_weight * lag / lag_max);
@@ -352,9 +439,9 @@ struct Voice
 		}
 		track();
 		for (int t = 0; t < frames; ++t) {
-			if (pitch[t] > 0)
-				spectrum(t);
+			spectrum(t);
 			harmonize(t);
+			smooth(t);
 		}
 		return frames;
 	}

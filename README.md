@@ -51,13 +51,14 @@ sox input.ogg -c 1 -r 16000 -b 16 voice.wav
 * Every 10 ms, the normalized cross correlation of 25 ms of audio with the same 25 ms up to 20 ms later, computed with FFTs, gives up to eight candidates for the period of the pitch from 50 to 500 Hz, refined with a parabola through the peaks. The correlation runs on a copy without what is below 100 Hz, so mains hum doesn't look like a voice, while the harmonics still show the period of the lowest voices.
 * Dynamic programming over the whole recording picks the path through the candidates, or unvoiced, of least cost: a voiced frame costs less for higher correlation and slightly less for shorter periods, against doubling the period, an unvoiced frame costs as much as its best correlation, a change of pitch costs by the octave, starting or ending a voiced stretch costs a little, and voicing frames 50 dB below the loudest costs more.
 * The power spectrum of 40 ms with a Hann window gives the spectrogram, and for voiced frames the amplitude of each harmonic from the power of the bins within half the pitch around it.
-* The synthesis sums the harmonics of voiced frames with a fixed random phase each, with the pitch and the amplitudes linear from one frame to the next, and fades them in and out next to unvoiced frames. Unvoiced frames get noise with their spectrum and energy, 40 ms of it overlap added with a sine window.
-* For a monotone, the amplitudes at the new harmonics come from the envelope through the measured ones, linear in dB, so the vowels stay where they were while the pitch doesn't move.
+* A smooth envelope of 32 values per frame, in bands of equal width on the mel scale, describes both kinds of frame: the curve through the harmonics of voiced frames, and the power spectrum of unvoiced ones, as a density, so a harmonic counts as its power spread over the pitch.
+* The synthesis uses only the pitch and the envelope. It sums the harmonics of voiced frames with a fixed random phase each, their amplitudes from the envelope, with the pitch and the amplitudes linear from one frame to the next, and fades them in and out next to unvoiced frames. Unvoiced frames get noise with their envelope, 40 ms of it overlap added with a sine window.
+* For a monotone, the harmonics at the new pitch take their amplitudes from the same envelope, so the vowels stay where they were while the pitch doesn't move.
 
 ### The page
 
 Record from the microphone or open an audio file, which the browser resamples to 16000 Hz, up to 60 seconds.
-The views show the spectrogram with the harmonics, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, pitch and the nearest note.
+The views show the spectrogram with the harmonics, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.
 Play the original or the synthesis, with or without a monotone, which starts at the median pitch of the voice, and save either as WAV.
 The footer shows the version of the page, a fingerprint of the files it runs from: in a checkout, `node version.mjs` prints the same, and `node version.mjs` with a fingerprint finds the commits that have it.

@@ -15,12 +15,13 @@ and how it works.
   which does all of the analysis in `analyze()`: a high pass, the pitch
   candidates of each frame in `candidates()`, the energy in `measure()`, the
   power spectrum in `spectrum()` and its row of the spectrogram in `paint()`,
-  then the pitch track over the whole recording in `track()`, and the
-  harmonic amplitudes of the voiced frames in `harmonize()`.
+  then the pitch track over the whole recording in `track()`, the
+  harmonic amplitudes of the voiced frames in `harmonize()` and the smooth
+  envelope of every frame in `smooth()`.
 - `synth.hh`: the `Synth` struct, which rebuilds the audio from a `Voice` in
   `synthesize()`: the harmonics from one frame center to the next in
   `harmonics()`, with their amplitudes for the pitch to synthesize from the
-  envelope of the measured ones in `envelope()`, and shaped noise for
+  smooth envelope in `envelope()`, and noise with the smooth envelope for
   unvoiced frames in `noise()`.
 - `analyze.cc`: the native program, which reads a WAV file at 8000 or
   16000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
@@ -189,10 +190,32 @@ so code must:
   spacing of the harmonics, so neighbours leak into each other.
 - The spectrogram is stored as bytes, 0 to 255 for `spec_range` dB below a
   full scale sine and up, a byte per bin and frame, so the page can redraw it
-  quickly at any level. The synthesis shapes its noise with these bytes too.
-- The synthesis uses only what the analysis keeps, the pitch, the harmonic
-  amplitudes, the energy and the spectrogram, not the audio, so it hears what
-  a codec of these parameters could at best.
+  quickly at any level.
+- The synthesis uses only the pitch and the smooth envelope of each frame, the
+  parameters a codec would send, so it hears what a codec of them could at
+  best. The harmonics, the energy and the spectrogram are for the views and
+  for measuring the envelope.
+- The envelope has `bands` values per frame, 32, at the centers of bands of
+  equal width on the mel scale from 0 Hz to half the rate, from about 57 Hz
+  wide at the bottom to about 660 Hz at the top at 16000 Hz. Its unit is the
+  density of the spectrogram: what a bin of noise of that density shows. A
+  harmonic of amplitude A at pitch f0 counts as its power spread over f0 Hz,
+  `density(f0)` dB above A, so both kinds of frame share one envelope, and a
+  synthesis at a lower pitch gets more but smaller harmonics of about the
+  same power. Between the centers, `envelope_at()` is linear in dB on the
+  mel scale.
+- A voiced frame measures its envelope from the curve through its harmonics,
+  linear in dB, an unvoiced one from its power spectrum. Each band takes the
+  mean in dB over its bins, then the whole envelope shifts until it has the
+  power of the frame. The mean of the power instead let the peaks of a band
+  set its level and filled its valleys: on a male voice at about 80 Hz, the
+  synthesis was 3 to 5 dB too loud between the harmonics above 2 kHz.
+- To compare envelopes, synthesize a few voices, low and high, and compare
+  the spectra of synthesis and original over the loud frames, smoothed over
+  about 140 Hz in power, not in dB: noise shows several dB lower than a tone
+  of the same power in a mean of dB. Against the synthesis from the
+  harmonics themselves, 32 bands lose about 1 to 2 dB median, more on low
+  voices, and 24 bands up to about 0.8 dB more.
 - Voicing is all or nothing per frame: voiced frames get only harmonics and
   unvoiced ones only noise, so breathy and fricative parts of voiced sounds
   are missing.

@@ -37,6 +37,13 @@ int candidate_max() { return voice_type::cand_max; }
 __attribute__((visibility("default")))
 float spectrogram_range() { return voice_type::spec_range; }
 
+__attribute__((visibility("default")))
+int band_count() { return voice_type::bands; }
+
+/* the centers of the bands of the envelope in Hz */
+__attribute__((visibility("default")))
+float *band_centers() { return voice.band_center; }
+
 /* the input, written by JavaScript before analyze() */
 __attribute__((visibility("default")))
 float *audio() { return voice.audio; }
@@ -76,7 +83,11 @@ float *harmonics() { return voice.harmonics; }
 __attribute__((visibility("default")))
 unsigned char *spectrogram() { return voice.spectrogram; }
 
-/* synthesize from the latest analysis, with all voiced frames at monotone Hz, or as analyzed when monotone is zero,
+/* band_count() per frame, the smooth envelope in dB on the scale of the spectrogram */
+__attribute__((visibility("default")))
+float *envelope() { return voice.envelope; }
+
+/* synthesize from the envelope and pitch of the latest analysis, with all voiced frames at monotone Hz, or as analyzed when monotone is zero,
    returns the number of samples in synthesis() */
 __attribute__((visibility("default")))
 int synthesize(float monotone) { return synth.synthesize(voice, monotone); }

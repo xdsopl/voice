@@ -63,36 +63,29 @@ struct Synth
 			return 0;
 		return monotone > 0 ? monotone : f0;
 	}
-	// the amplitudes at the harmonics of pitch f of frame t, from the envelope through its measured harmonics, linear in dB
+	// the amplitudes at the harmonics of pitch f of frame t, from its smooth envelope: the density at each harmonic,
+	// spread over f Hz, so a lower pitch gets more but smaller harmonics of about the same power
 	static void envelope(value *amp, const voice_type &voice, int t, value f, int count)
 	{
-		value f0 = voice.pitch[t];
-		int measured = voice.harm_count[t];
-		const value *dB = voice.harmonics + t * harm_max;
-		for (int k = 0; k < count; ++k) {
-			if (f0 <= 0 || !measured) {
+		if (voice.pitch[t] <= 0) {
+			for (int k = 0; k < count; ++k)
 				amp[k] = 0;
-				continue;
-			}
-			value x = (k + 1) * f / f0 - 1;
-			int i = int(x);
-			value v;
-			if (x <= 0)
-				v = dB[0];
-			else if (i >= measured - 1)
-				v = dB[measured - 1];
-			else
-				v = dB[i] + (x - i) * (dB[i + 1] - dB[i]);
-			amp[k] = amplitude(v);
+			return;
 		}
+		value density = voice.density(f);
+		for (int k = 0; k < count; ++k)
+			amp[k] = amplitude(voice.envelope_at(t, (k + 1) * f) - density);
 	}
-	// noise shaped like the spectrum of frame t, at its energy, overlap added around its center
+	// noise with the smooth envelope of frame t, overlap added around its center
 	void noise(const voice_type &voice, int t)
 	{
-		const unsigned char *row = voice.spectrogram + t * bins;
+		const value bin = value(rate) / spec_fft;
 		fdom[0] = 0;
+		value power = 0;
 		for (int i = 1; i < bins; ++i) {
-			value mag = amplitude(row[i] * voice_type::spec_range / 255 - voice_type::spec_range);
+			value dB = voice.envelope_at(t, i * bin);
+			power += DSP::exp10(dB / 10);
+			value mag = amplitude(dB);
 			value phase = DSP::Const<value>::TwoPi() * uniform();
 			fdom[i] = cmplx(mag * DSP::cos(phase), mag * DSP::sin(phase));
 			fdom[spec_fft - i] = conj(fdom[i]);
@@ -102,8 +95,9 @@ struct Synth
 		value sum = 0;
 		for (int i = 0; i < noise_len; ++i)
 			sum += tdom[i].real() * tdom[i].real();
-		// a full scale sine has a mean square of a half
-		value target = DSP::exp10(voice.energy[t] / 10) / 2;
+		// the envelope shows a bin of noise as 4 |X|^2 / sum(win)^2, and the mean square of a frame is the sum of
+		// |X|^2 over both sides, over the length of the transform and over sum(win^2)
+		value target = power * voice.win_sum * voice.win_sum / (2 * spec_fft * voice.win_pow);
 		value scale = std::sqrt(target * noise_len / std::max(sum, value(1e-30)));
 		int start = t * hop - noise_len / 2;
 		for (int i = 0; i < noise_len; ++i) {
