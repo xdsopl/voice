@@ -773,15 +773,41 @@ $("example").addEventListener("change", async event => {
 
 let tap_module;
 $("record").addEventListener("click", async () => {
+	/* disabled at once, so a second click while the microphone starts doesn't open it twice */
+	$("record").disabled = true;
 	stop_playing();
 	try {
+		status("starting microphone ..");
 		const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false });
 		const ctx = await audio_context();
+		/* the audio comes in blocks of 128 samples: posting each on its own floods the main thread of Safari,
+		 * so they are gathered into chunks of 2048, with the rest posted when asked to flush */
 		const code = `class Tap extends AudioWorkletProcessor {
+			constructor() {
+				super();
+				this.chunk = new Float32Array(2048);
+				this.fill = 0;
+				this.port.onmessage = () => this.flush();
+			}
+			flush() {
+				this.port.postMessage({ tail: this.chunk.slice(0, this.fill) });
+				this.fill = 0;
+			}
 			process(inputs) {
 				const input = inputs[0][0];
-				if (input)
-					this.port.postMessage(input.slice());
+				if (input) {
+					for (let i = 0; i < input.length; ) {
+						const n = Math.min(input.length - i, this.chunk.length - this.fill);
+						this.chunk.set(input.subarray(i, i + n), this.fill);
+						this.fill += n;
+						i += n;
+						if (this.fill == this.chunk.length) {
+							this.port.postMessage(this.chunk, [this.chunk.buffer]);
+							this.chunk = new Float32Array(2048);
+							this.fill = 0;
+						}
+					}
+				}
 				return true;
 			}
 		}
@@ -796,28 +822,47 @@ $("record").addEventListener("click", async () => {
 		const tap = new AudioWorkletNode(ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 0 });
 		const source = ctx.createMediaStreamSource(stream);
 		const limit = ctx.sampleRate * wasm.audio_max() / rate;
-		recording = { stream, source, tap, chunks: [], length: 0, rate: ctx.sampleRate };
+		recording = { stream, source, tap, chunks: [], length: 0, rate: ctx.sampleRate, shown: "" };
 		tap.port.onmessage = event => {
 			if (!recording)
 				return;
 			recording.chunks.push(event.data);
 			recording.length += event.data.length;
-			status("recording " + (recording.length / recording.rate).toFixed(1) + " s");
+			/* the status only when the tenth of a second changes */
+			const shown = (recording.length / recording.rate).toFixed(1);
+			if (shown != recording.shown)
+				status("recording " + (recording.shown = shown) + " s");
 			if (recording.length >= limit)
 				stop_recording();
 		};
 		source.connect(tap);
-		$("record").disabled = true;
 		$("stop").disabled = false;
 	} catch (error) {
+		$("record").disabled = false;
 		status("couldn't record: " + error.message, true);
 	}
 });
 
 async function stop_recording() {
-	if (!recording)
+	if (!recording || recording.stopping)
 		return;
-	const { stream, source, tap, chunks, length } = recording;
+	recording.stopping = true;
+	$("stop").disabled = true;
+	/* the chunks still on their way, and the rest of the last one, before letting go */
+	const { stream, source, tap, chunks } = recording;
+	let length = recording.length;
+	await new Promise(done => {
+		tap.port.onmessage = event => {
+			const tail = event.data.tail;
+			const chunk = tail || event.data;
+			chunks.push(chunk);
+			length += chunk.length;
+			if (tail)
+				done();
+		};
+		setTimeout(done, 500);
+		tap.port.postMessage("flush");
+	});
 	recording = null;
 	source.disconnect();
 	tap.port.onmessage = null;
