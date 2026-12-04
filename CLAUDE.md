@@ -335,7 +335,16 @@ so code must:
   coefficient becomes significant, with its sign when it does, then a bit
   more of each that already was. Each subband skips the planes above its
   largest coefficient. Cutting this anywhere is what sets the bitrate,
-  so the decoder gets the coarse envelope first. The finest subband over time
+  so the decoder gets the coarse envelope first. A step of each subband
+  counts as large as it comes out of the inverse wavelet, which keeps the
+  subbands at about 0.8 to 1.3 by itself: each band of the frequencies by
+  the norm of a coefficient of one there, and each level over time by that
+  of the one in the middle of the level, as only a few near the ends differ
+  and those over all frames would take too long. So a bit plane weighs the
+  same in every subband, and in the pitch, the mix and the envelope alike.
+  On three voices, this got the spectra 0.1 to 0.7 dB closer at 400 to 800
+  bits per second and stayed within a few hundredths above, and the norm of
+  each coefficient over time as well did about the same. The finest subband over time
   counts in steps twice as large and the next in steps of the square root of
   two: the quickest changes are heard the least, and that saves 15 to 20% at
   the same distance of the spectra. The decoder puts what it lacks of a
