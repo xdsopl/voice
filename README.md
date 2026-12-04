@@ -72,7 +72,7 @@ sox input.ogg -c 1 -r 48000 -b 16 voice.wav
 
 ### The page
 
-Listen to the microphone, with a meter of its peak level, and record while record or the space bar is held, cutting 50 ms after the press and 100 ms before the release against their noise, until stop listening, or open an audio file, up to 60 seconds, analyzed at 16000, 44100 or 48000 Hz without resampling: a WAV file at its own rate, anything else and the microphone at the rate of the output, either resampled to 48000 Hz when that is another rate.
+Listen to the microphone, with a meter of its peak level, and record while record or the space bar is held, cutting 50 ms after the press and 100 ms before the release against their noise, with the delay of the sound to the page set where the browser doesn't know it, until stop listening, or open an audio file, up to 60 seconds, analyzed at 16000, 44100 or 48000 Hz without resampling: a WAV file at its own rate, anything else and the microphone at the rate of the output, either resampled to 48000 Hz when that is another rate.
 A coded voice decodes at any of them.
 The views show the spectrogram with the harmonics, the mix of harmonics and noise in each band of voiced frames, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.

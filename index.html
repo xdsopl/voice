@@ -16,7 +16,7 @@ canvas { display: block; width: 100%; margin: 0.25em 0; touch-action: none; }
 #meter { display: inline-block; width: 10em; height: 1em; margin: 0 0.5em; vertical-align: middle; }
 #record { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #record.held { background-color: darkred; color: white; }
-#cut-press, #cut-release { width: 4em; }
+#cut-press, #cut-release, #delay { width: 4em; }
 fieldset { border: 1px solid gray; margin: 0.75em 0; }
 fieldset label { white-space: nowrap; margin-right: 0.5em; }
 fieldset > * { vertical-align: middle; }
@@ -40,6 +40,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <button id="record" disabled title="or hold the space bar">hold to record</button>
 <label title="against the noise of pressing">cut <input type="number" id="cut-press" min="0" max="1000" step="10" value="50"> ms after press</label>
 <label title="against the noise of letting go"><input type="number" id="cut-release" min="0" max="1000" step="10" value="100"> ms before release</label>
+<label title="how much later the sound reaches the page than the press: with both cuts at 0 ms, the press shows this far into a recording, and the browser's own guess fills it in when empty">delay <input type="number" id="delay" min="0" max="1000" step="5"> ms</label>
 </fieldset>
 <fieldset>
 <legend>open</legend>
@@ -802,8 +803,7 @@ $("example").addEventListener("change", async event => {
 	event.target.value = "";
 });
 
-/* the microphone while listening: its stream, the source, the tap, its rate in Hz, its latency in seconds as far as
- * the browser knows it, the peak since the meter last drew, when it last heard a chunk, the chunks of the last second
+/* the microphone while listening: its stream, the source, the tap, its rate in Hz, the peak since the meter last drew, when it last heard a chunk, the chunks of the last second
  * or of the whole recording, each with the frame of the context of its first sample, and the frame after the last */
 let listening, tap_module;
 
@@ -865,8 +865,11 @@ async function start_listening() {
 		await tap_module;
 		const tap = new AudioWorkletNode(ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 0 });
 		const source = ctx.createMediaStreamSource(stream);
+		/* the latency of the microphone in seconds, as far as the browser knows it, which may be nothing */
 		const latency = stream.getAudioTracks()[0].getSettings().latency || 0;
-		listening = { stream, source, tap, rate: ctx.sampleRate, latency, peak: 0, heard: performance.now(), silent: false, chunks: [], end: 0 };
+		if ($("delay").value == "")
+			$("delay").value = Math.round(1000 * latency);
+		listening = { stream, source, tap, rate: ctx.sampleRate, peak: 0, heard: performance.now(), silent: false, chunks: [], end: 0 };
 		tap.port.onmessage = event => heard(event.data);
 		/* iOS ends the microphone when the page goes to the background */
 		for (const track of stream.getAudioTracks())
@@ -914,6 +917,19 @@ async function stop_listening() {
 }
 
 $("listen").addEventListener("click", start_listening);
+/* the cuts and the delay as they were last set, kept by the browser, which may refuse */
+for (const id of ["cut-press", "cut-release", "delay"]) {
+	try {
+		const kept = localStorage.getItem("voice-" + id);
+		if (kept != null)
+			$(id).value = kept;
+	} catch (error) {}
+	$(id).addEventListener("change", () => {
+		try {
+			localStorage.setItem("voice-" + id, $(id).value);
+		} catch (error) {}
+	});
+}
 $("stop").addEventListener("click", () => stop_listening().then(() => status("stopped listening")));
 /* let go of the microphone and the context when the page goes away, so it starts over when it comes back */
 window.addEventListener("pagehide", () => {
@@ -956,15 +972,15 @@ function heard(data) {
 		stop_recording();
 }
 
+/* a time in ms of a field, from 0 to 1000, in frames */
+const field_frames = id => Math.round(Math.min(Math.max(Number($(id).value) || 0, 0), 1000) / 1000 * listening.rate);
 /* the frame of the context, in what the tap gets, of the sound at the time of an event, or of now:
  * what the main thread sees of currentTime moves in steps of a render quantum or more, and the sound
- * reaches the tap as late as the microphone's latency */
+ * reaches the tap later by the delay, which not every browser knows, or knows in full */
 function event_frame(event) {
 	const ago = event && event.timeStamp ? Math.max(performance.now() - event.timeStamp, 0) : 0;
-	return Math.round((context.currentTime + listening.latency - ago / 1000) * listening.rate);
+	return Math.round((context.currentTime - ago / 1000) * listening.rate) + field_frames("delay");
 }
-/* what is cut after the press and before the release, against their mechanical noise, in frames */
-const cut_frames = id => Math.round(Math.min(Math.max(Number($(id).value) || 0, 0), 1000) / 1000 * listening.rate);
 
 /* the peak level of the microphone in dB of full scale, falling by 20 dB per second, from -60 to 0 dB */
 const meter_state = { dB: -60, time: 0 };
@@ -1001,7 +1017,7 @@ function start_recording(event) {
 	if (!listening || listening.stopping || recording)
 		return;
 	stop_playing();
-	recording = { from: event_frame(event) + cut_frames("cut-press"), to: Infinity, shown: "",
+	recording = { from: event_frame(event) + field_frames("cut-press"), to: Infinity, shown: "",
 		limit: listening.rate * wasm.audio_max() / rate };
 	$("record").classList.add("held");
 	status("recording 0.0 s");
@@ -1011,7 +1027,7 @@ function stop_recording(event) {
 	if (!recording)
 		return Promise.resolve();
 	if (!recording.stopped) {
-		recording.to = Math.min(event_frame(event) - cut_frames("cut-release"), recording.from + recording.limit);
+		recording.to = Math.min(event_frame(event) - field_frames("cut-release"), recording.from + recording.limit);
 		recording.stopped = finish_recording();
 	}
 	return recording.stopped;
