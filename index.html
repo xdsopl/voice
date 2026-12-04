@@ -38,8 +38,8 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <button id="stop" disabled>stop listening</button>
 <canvas id="meter" title="the peak level of the microphone, from -60 to 0 dB of full scale"></canvas>
 <button id="record" disabled title="or hold the space bar">hold to record</button>
-<label title="against the noise of pressing">cut <input type="number" id="cut-press" min="0" max="1000" step="10" value="50"> ms after press</label>
-<label title="against the noise of letting go"><input type="number" id="cut-release" min="0" max="1000" step="10" value="100"> ms before release</label>
+<label title="against the noise of pressing">cut <input type="number" id="cut-press" min="0" max="1000" step="10" value="20"> ms after press</label>
+<label title="against the noise of letting go"><input type="number" id="cut-release" min="0" max="1000" step="10" value="20"> ms before release</label>
 <label title="how much later the sound reaches the page than the press: with both cuts at 0 ms, the press shows this far into a recording, and the browser's own guess fills it in when empty">delay <input type="number" id="delay" min="0" max="1000" step="5"> ms</label>
 </fieldset>
 <fieldset>
