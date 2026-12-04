@@ -28,7 +28,7 @@ README.md for usage and how it works.
 - `codec.hh`: the `Codec` struct, which codes the voicing, the pitch, the mix
   and the smooth envelope of a `Voice` into its `data` in `encode()`, the
   wavelet coefficients of the mix and of the envelope in bit planes in
-  `encode_image()`, and gets them back into a
+  `encode_images()`, and gets them back into a
   `Voice` in `decode()`, from as many of the bytes as there are.
 - `cdf97.hh`, `bits.hh`: the CDF 9/7 wavelet by lifting, and the bit writer
   and reader with the binary arithmetic coder over them, its adaptive
@@ -74,7 +74,8 @@ README.md for usage and how it works.
   10 ms to 3.33 ms, decoded, each frame between two linear in the envelope,
   the mix and the logarithm of the pitch and voiced as the nearer, and coded
   again at 1200 bits per second by a program that isn't kept, 5382 and 1563
-  frames. The page offers them, opens with the first, and
+  frames, and so again from the same frames of 10 ms when the mix went into
+  the planes of the envelope. The page offers them, opens with the first, and
   `check.mjs` decodes them with each module and checks their frames. They
   stay as they are: as the format is frozen, they must decode however the analysis
   or the encoder changes. Don't recode them, and don't commit the
@@ -356,20 +357,23 @@ so code must:
   went from 10 ms to 3.33 ms, so a voice coded before decodes three times as
   fast. Coded every frame, the voicing, the pitch and the mix took about 760
   instead of 470 bits per second of a short male voice before the envelope got any,
-  and at 800 bits per second, the coded synthesis fell apart. It has no header, magic or
+  and at 800 bits per second, the coded synthesis fell apart. The mix then
+  went into the bit planes of the envelope, which took that down to about 580
+  bits per second, the same as without the mix. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
-  voicing runs with the pitch, the mean of the mix and its image when a frame
-  is voiced, and the mean of the envelope and its image. Don't change what
+  voicing runs with the pitch, the mean of the mix when a frame is voiced,
+  the mean of the envelope, and then the images of both, the mix first, in
+  the same bit planes. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
   adapt, the Elias gamma codes, the wavelet and its levels, the order of the
   subbands and of the coefficients within them, their weights, the dead zone,
-  the steps of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
+  the steps of the pitch, the scale of the mix, the 32 bands and 8 mix bands up to 8
   kHz, and frames of 3.33 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
   bias of what it lacks or the synthesis. The decoder refuses what no encoder
   writes: a pitch outside 0 to 159 steps, 50 to 497.6 Hz, a mean of the mix
-  outside 0 to 2 steps, a mean of the envelope outside -300 to 100 dB, a step
+  outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB, a step
   above 400 quarters or more than 28 planes, and keeps the envelope within
   -300 to 100 dB, which the encoder clamps it to. Real voices stay within
   about -230 to -10 dB, digital silence at the bottom, so this changed no
@@ -413,17 +417,21 @@ so code must:
   voices, as two spectra of noise differ by chance where the harmonic
   synthesis had none, so don't judge noise with that. The pitch and voicing
   of the synthesis analyzed again stay as they were.
-- The codec codes the mix after the pitch and before the envelope, of the
-  voiced frames only, one after the other, the seven bands above the
-  lowest as an image of its own, with the same wavelet and bit planes in
-  contexts of their own, minus its mean, in steps of 0.5: about 70 to 90
-  bits per second, with an RMS error of about 0.1. Steps of 0.25 took about
-  150 to 170 bits per second for 0.06, and without `steady()` steps of 0.5
-  took about 130 to 150 for 0.2. Its steps are fixed, so the mix is always
-  there in full before the envelope gets any bits; at the same bitrate,
-  the envelope gets that much less. The mix of the synthesis from the
-  decoded voice at 1200 bits per second, analyzed again, reads within a few
-  hundredths of the one from the analysis.
+- The codec codes the mix of the voiced frames only, one after the other,
+  the seven bands above the lowest as an image of its own, with the same
+  wavelet in contexts of their own, minus its mean, in tenths of the power:
+  a tenth at a share of a half changes the harmonics and the noise by about
+  a dB, so the mix is on the scale of the envelope in dB, with its steps.
+  Its subbands go into the same bit planes as those of the envelope, before
+  them in each plane, so where the bits end cuts both, and the wavelet
+  decides what of each to keep. In steps of 0.5, coded in full before the
+  envelope, it had taken about 70 to 90 bits per second with frames of 10 ms
+  and `steady()`, and about 400 with frames of 3.33 ms without it. On a short
+  male voice, the spectra of the synthesis from the decoded voice, measured
+  as for the envelope, got from 10.5 to 6.3 dB from the original at 1000
+  bits per second, 7.0 to 5.7 at 1200, 5.0 to 4.9 at 2000, and 4.3 at 4000
+  both, and without noise stayed within a few hundredths, except 11.8
+  instead of 10.7 at 600.
 - The harmonics all derive from one phasor at the pitch, kept on the unit
   circle, times a fixed random phase per harmonic, so they stay coherent, a
   change of pitch can't break the phase, and the waveform doesn't peak as a

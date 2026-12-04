@@ -18,7 +18,10 @@ struct Codec
 	static const int hop = voice_type::hop;
 	static const int bands = voice_type::bands;
 	static const int frames_max = voice_type::frames_max;
-	static const int coefs_max = frames_max * bands;
+	// the mix of the bands above the lowest, which stays harmonic, of the voiced frames only, one after the other
+	static const int mix_width = voice_type::mix_bands - 1;
+	// the mix and the envelope, one after the other
+	static const int coefs_max = frames_max * (mix_width + bands);
 	// the wavelet halves the frames and the bands while there are at least twice this many of them
 	static const int length_min = 4;
 	// the pitch in steps of a quarter of a semitone above f0_min, off by up to 12.5 cents,
@@ -31,20 +34,21 @@ struct Codec
 	static constexpr value envelope_min = -300, envelope_max = 100;
 	// at most this many quarters of a dB as the step of the envelope
 	static const int quarter_max = 400;
-	// the mix of the bands above the lowest, which stays harmonic, of the voiced frames only, one after the other
-	static const int mix_width = voice_type::mix_bands - 1;
-	// in steps of this share of the power, so their mean is at most this many of them
-	static constexpr value mix_step = 0.5;
-	static const int mix_level_max = 2;
+	// the mix in tenths of the power, as a change of a tenth at a share of a half changes the harmonics and the noise
+	// by about a dB, so it is coded on the scale of the envelope in dB, with the same steps, and its mean as a whole number
+	static constexpr value mix_scale = 10;
 	static const int bytes_max = 1 << 20;
 	uint8_t data[bytes_max];
 	value temp[coefs_max], line[frames_max];
 	// the coefficients in the order they are coded, their position in the envelope and their weight
 	int coef[coefs_max], order[coefs_max];
 	value weight[coefs_max];
-	// where each subband starts in that order, and how many bands it has
-	int start[64], width[64];
-	int subbands, sub_planes[64];
+	// where each subband starts in that order, how many bands it has and its first context
+	static const int subbands_max = 128;
+	int start[subbands_max + 1], width[subbands_max], sub_base[subbands_max];
+	int subbands, sub_planes[subbands_max];
+	// where each image starts in temp, its frames and its bands
+	int images, image_start[2], image_frames[2], image_width[2];
 
 	// the levels of the wavelet over n samples, and for each sample at which level it became highpass, zero for the lowpass
 	static int levels(int *level, int n)
@@ -59,15 +63,22 @@ struct Codec
 		}
 		return count;
 	}
-	// the subbands from coarse to fine, each in the order of its frames: first the lowpass in time and frequency,
-	// then by the sum of how far each is from it
-	void arrange(int frames, int W)
+	// the subbands of an image of frames by W at temp + offset after those arranged before, coded in the contexts from
+	// base on, from coarse to fine, each in the order of its frames: first the lowpass in time and frequency, then by the
+	// sum of how far each is from it
+	void arrange(int frames, int W, int offset, int base)
 	{
-		int *time = coef, freq[bands];
+		if (!images)
+			subbands = start[0] = 0;
+		image_start[images] = offset;
+		image_frames[images] = frames;
+		image_width[images] = W;
+		++images;
+		int pos = start[subbands];
+		// the levels over time where the coefficients of this image will go
+		int *time = coef + pos, freq[bands];
 		int tl = levels(time, frames), fl = levels(freq, W);
 		auto far = [](int level, int count) { return level ? count + 1 - level : 0; };
-		int pos = 0;
-		subbands = 0;
 		for (int sum = 0; sum <= tl + fl; ++sum) {
 			for (int ft = 0; ft <= tl && ft <= sum; ++ft) {
 				int ff = sum - ft;
@@ -75,6 +86,7 @@ struct Codec
 					continue;
 				start[subbands] = pos;
 				width[subbands] = 0;
+				sub_base[subbands] = base;
 				for (int b = 0; b < W; ++b)
 					width[subbands] += far(freq[b], fl) == ff;
 				++subbands;
@@ -84,7 +96,7 @@ struct Codec
 					for (int b = 0; b < W; ++b) {
 						if (far(freq[b], fl) != ff)
 							continue;
-						order[pos] = t * W + b;
+						order[pos] = offset + t * W + b;
 						// the finest changes over time are heard the least
 						weight[pos] = ft == tl && tl ? 2 : ft == tl - 1 && tl > 1 ? value(1.41421356237309504880) : 1;
 						++pos;
@@ -246,13 +258,14 @@ struct Codec
 	{
 		return voice_type::f0_min * DSP::exp10(value(0.30102999566398119521) * p / pitch_steps);
 	}
-	// the wavelet coefficients of the image of frames by W in temp, in steps of step, from the context base on:
-	// a dead zone of a step around zero, the magnitude of the others in steps truncated, in bit planes from the
-	// most significant down, each through all subbands from coarse to fine, returns false when out of bits
-	bool encode_image(ac_writer *ac, int frames, int W, value step, int base)
+	// the wavelet coefficients of the images arranged, in steps of step: a dead zone of a step around zero, the
+	// magnitude of the others in steps truncated, in bit planes from the most significant down, each through all
+	// subbands of both images from coarse to fine, so where the bits end decides for the mix and the envelope alike,
+	// returns false when out of bits
+	bool encode_images(ac_writer *ac, value step)
 	{
-		forward(temp, frames, W);
-		arrange(frames, W);
+		for (int g = 0; g < images; ++g)
+			forward(temp + image_start[g], image_frames[g], image_width[g]);
 		int planes = 0;
 		for (int s = 0; s < subbands; ++s) {
 			int max = 0;
@@ -273,23 +286,22 @@ struct Codec
 			ac->put_number(planes - sub_planes[s], skip_ctx);
 		for (int plane = planes - 1; plane >= 0; --plane)
 			for (int s = 0; s < subbands; ++s)
-				if (plane < sub_planes[s] && encode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, base))
+				if (plane < sub_planes[s] && encode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, sub_base[s]))
 					return false;
 		return true;
 	}
-	// the image of encode_image() back into temp, as much of it as there is, returns false when its head is incomplete
-	bool decode_image(ac_reader *ac, int frames, int W, value step, int base)
+	// the images of encode_images() back into temp, as much of them as there is, returns false when the head is incomplete
+	bool decode_images(ac_reader *ac, value step)
 	{
 		int planes = ac->get_number(head_ctx);
 		// the magnitudes have the bits below ref_mask
 		if (planes < 0 || planes > 28)
 			return false;
-		arrange(frames, W);
-		for (int i = 0; i < frames * W; ++i)
+		for (int i = 0; i < start[subbands]; ++i)
 			coef[i] = 0;
 		// how many planes each subband lacks, when the data ends early, and where within the subband it ended:
 		// in the plane of the cut, those significant before it and from cut on lack one plane more
-		int missing[64], cut_band = -1, cut = 0;
+		int missing[subbands_max], cut_band = -1, cut = 0;
 		for (int s = 0; s < subbands; ++s) {
 			int skip = ac->get_number(skip_ctx);
 			if (skip < 0 || skip > planes)
@@ -301,7 +313,7 @@ struct Codec
 				if (plane >= sub_planes[s])
 					continue;
 				missing[s] = plane;
-				if (decode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, base, &cut)) {
+				if (decode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, sub_base[s], &cut)) {
 					cut_band = s;
 					done = 1;
 					break;
@@ -318,7 +330,8 @@ struct Codec
 				temp[order[i]] = coef[i] & sgn_mask ? -v : v;
 			}
 		}
-		inverse(temp, frames, W);
+		for (int g = 0; g < images; ++g)
+			inverse(temp + image_start[g], image_frames[g], image_width[g]);
 		return true;
 	}
 	// code the voice with the coefficients of the envelope in steps of step dB, into at most capacity bytes,
@@ -361,33 +374,36 @@ struct Codec
 			voiced += v - u;
 			t = v;
 		}
-		// the mix of the voiced frames, as an image of its own, minus its mean in steps
+		// the mix of the voiced frames, as an image of its own, on the scale of mix_scale minus its mean
+		int mixes = voiced * mix_width;
+		images = 0;
 		if (voiced) {
 			value mean = 0;
 			for (int t = 0, n = 0; t < frames; ++t) {
 				if (voice.pitch[t] <= 0)
 					continue;
 				for (int b = 0; b < mix_width; ++b) {
-					temp[n * mix_width + b] = voice.mix[t * voice_type::mix_bands + 1 + b];
+					temp[n * mix_width + b] = mix_scale * voice.mix[t * voice_type::mix_bands + 1 + b];
 					mean += temp[n * mix_width + b];
 				}
 				++n;
 			}
-			int mix_level = std::min(std::max(int(std::nearbyint(mean / (voiced * mix_width * mix_step))), 0), mix_level_max);
+			int mix_level = std::min(std::max(int(std::nearbyint(mean / mixes)), 0), int(mix_scale));
 			ac.put_signed(mix_level, mix_level_ctx);
-			for (int i = 0; i < voiced * mix_width; ++i)
-				temp[i] -= mix_level * mix_step;
-			if (!encode_image(&ac, voiced, mix_width, mix_step, mix_ctx))
-				return bits.bytes();
+			for (int i = 0; i < mixes; ++i)
+				temp[i] -= mix_level;
+			arrange(voiced, mix_width, 0, mix_ctx);
 		}
-		value mean = 0;
+		// then the envelope, minus its mean
+		value *env = temp + mixes, mean = 0;
 		for (int i = 0; i < coefs; ++i)
-			mean += temp[i] = std::min(std::max(voice.envelope[i], envelope_min), envelope_max);
+			mean += env[i] = std::min(std::max(voice.envelope[i], envelope_min), envelope_max);
 		int level = int(std::nearbyint(mean / std::max(coefs, 1)));
 		ac.put_signed(level, level_ctx);
 		for (int i = 0; i < coefs; ++i)
-			temp[i] -= level;
-		if (encode_image(&ac, frames, bands, step, 0))
+			env[i] -= level;
+		arrange(frames, bands, mixes, 0);
+		if (encode_images(&ac, step))
 			ac.flush();
 		return bits.bytes();
 	}
@@ -435,29 +451,32 @@ struct Codec
 			voiced += v + 1;
 			t += v + 1;
 		}
+		int mixes = voiced * mix_width, mix_level = 0, level;
+		images = 0;
+		if (voiced) {
+			if (!ac.get_signed(&mix_level, mix_level_ctx) || mix_level < 0 || mix_level > mix_scale)
+				return false;
+			arrange(voiced, mix_width, 0, mix_ctx);
+		}
+		if (!ac.get_signed(&level, level_ctx) || level < envelope_min || level > envelope_max)
+			return false;
+		arrange(frames, bands, mixes, 0);
+		if (!decode_images(&ac, step))
+			return false;
 		for (int i = 0; i < frames * voice_type::mix_bands; ++i)
 			voice->mix[i] = 0;
-		if (voiced) {
-			int mix_level;
-			if (!ac.get_signed(&mix_level, mix_level_ctx) || mix_level < 0 || mix_level > mix_level_max ||
-					!decode_image(&ac, voiced, mix_width, mix_step, mix_ctx))
-				return false;
-			for (int t = 0, n = 0; t < frames; ++t) {
-				if (voice->pitch[t] <= 0)
-					continue;
-				value *m = voice->mix + t * voice_type::mix_bands;
-				m[0] = 1;
-				for (int b = 0; b < mix_width; ++b)
-					m[1 + b] = std::min(std::max(temp[n * mix_width + b] + mix_level * mix_step, value(0)), value(1));
-				++n;
-			}
+		for (int t = 0, n = 0; t < frames; ++t) {
+			if (voice->pitch[t] <= 0)
+				continue;
+			value *m = voice->mix + t * voice_type::mix_bands;
+			m[0] = 1;
+			for (int b = 0; b < mix_width; ++b)
+				m[1 + b] = std::min(std::max((temp[n * mix_width + b] + mix_level) / mix_scale, value(0)), value(1));
+			++n;
 		}
-		int level;
-		if (!ac.get_signed(&level, level_ctx) || level < envelope_min || level > envelope_max ||
-				!decode_image(&ac, frames, bands, step, 0))
-			return false;
+		const value *env = temp + mixes;
 		for (int i = 0; i < coefs; ++i)
-			voice->envelope[i] = std::min(std::max(temp[i] + level, envelope_min), envelope_max);
+			voice->envelope[i] = std::min(std::max(env[i] + level, envelope_min), envelope_max);
 		return true;
 	}
 };
