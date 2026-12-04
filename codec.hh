@@ -20,13 +20,16 @@ struct Codec
 	static const int frames_max = voice_type::frames_max;
 	// the mix of the bands above the lowest, which stays harmonic, of the voiced frames only, one after the other
 	static const int mix_width = voice_type::mix_bands - 1;
-	// the mix and the envelope, one after the other
-	static const int coefs_max = frames_max * (mix_width + bands);
+	// the pitch, the mix and the envelope, one after the other
+	static const int coefs_max = frames_max * (1 + mix_width + bands);
 	// the wavelet halves the frames and the bands while there are at least twice this many of them
 	static const int length_min = 4;
-	// the pitch in steps of a quarter of a semitone above f0_min, off by up to 12.5 cents,
-	// up to the step of f0_max, 497.6 Hz, where the tracker stops
+	// the pitch in quarters of a semitone above f0_min, up to f0_max, where the tracker stops, its mean as a whole
+	// number of them, at most pitch_max
 	static const int pitch_steps = 48, pitch_max = 159;
+	// and the rest in this many per quarter: a 32nd of a semitone, about 3 cents, counts as a dB of the envelope, so
+	// the pitch is coded on its scale, with its steps, from about 40 cents RMS at 600 bits per second to 10 at 2000
+	static constexpr value pitch_scale = 8;
 	static_assert(voice_type::f0_min == 50 && voice_type::f0_max == 500, "the format has the pitch from 50 to 500 Hz");
 	// the format has the bands and the mix up to 8 kHz, and so only the rates with all of them
 	static_assert(voice_type::band_max == 8000, "the format needs a rate of at least 16000 Hz");
@@ -48,7 +51,7 @@ struct Codec
 	int start[subbands_max + 1], width[subbands_max], sub_base[subbands_max];
 	int subbands, sub_planes[subbands_max];
 	// where each image starts in temp, its frames and its bands
-	int images, image_start[2], image_frames[2], image_width[2];
+	int images, image_start[3], image_frames[3], image_width[3];
 
 	// the levels of the wavelet over n samples, and for each sample at which level it became highpass, zero for the lowpass
 	static int levels(int *level, int n)
@@ -159,16 +162,14 @@ struct Codec
 		sign_ctx = sig_ctx + 3,
 		// the bits after it became significant
 		ref_ctx = sign_ctx + 5,
-		// those of the envelope from zero on, those of the mix from mix_ctx on
+		// those of the envelope from zero on, those of the mix from mix_ctx on and those of the pitch from pitch_ctx on
 		image_contexts = ref_ctx + 1,
 		mix_ctx = image_contexts,
-		unvoiced_ctx = mix_ctx + image_contexts,
+		pitch_ctx = mix_ctx + image_contexts,
+		unvoiced_ctx = pitch_ctx + image_contexts,
 		voiced_ctx = unvoiced_ctx + ACBase::number_contexts,
-		// the first pitch of a voiced run against the last of the run before
-		first_ctx = voiced_ctx + ACBase::number_contexts,
-		// the changes of pitch, by the sign of the change before
-		change_ctx = first_ctx + ACBase::signed_contexts,
-		head_ctx = change_ctx + 3 * ACBase::signed_contexts,
+		pitch_level_ctx = voiced_ctx + ACBase::number_contexts,
+		head_ctx = pitch_level_ctx + ACBase::signed_contexts,
 		level_ctx = head_ctx + ACBase::number_contexts,
 		skip_ctx = level_ctx + ACBase::signed_contexts,
 		mix_level_ctx = skip_ctx + ACBase::number_contexts,
@@ -249,14 +250,16 @@ struct Codec
 		}
 		return 0;
 	}
-	static int pitch_index(value f0)
+	// the pitch in Hz in quarters of a semitone above f0_min and back, within those of f0_min and f0_max
+	static value pitch_quarters(value f0)
 	{
-		int p = int(pitch_steps * DSP::log2(f0 / voice_type::f0_min) + value(0.5));
-		return std::min(std::max(p, 0), pitch_max);
+		value top = pitch_steps * DSP::log2(value(voice_type::f0_max) / voice_type::f0_min);
+		return std::min(std::max(pitch_steps * DSP::log2(f0 / voice_type::f0_min), value(0)), top);
 	}
-	static value pitch_value(int p)
+	static value pitch_hertz(value q)
 	{
-		return voice_type::f0_min * DSP::exp10(value(0.30102999566398119521) * p / pitch_steps);
+		value f0 = voice_type::f0_min * DSP::exp10(value(0.30102999566398119521) * q / pitch_steps);
+		return std::min(std::max(f0, value(voice_type::f0_min)), value(voice_type::f0_max));
 	}
 	// the wavelet coefficients of the images arranged, in steps of step: a dead zone of a step around zero, the
 	// magnitude of the others in steps truncated, in bit planes from the most significant down, each through all
@@ -347,9 +350,8 @@ struct Codec
 		// the frames of 10 ms, which mean the same at every rate, so the voice decodes at any of them
 		ac.put_number(frames, head_ctx);
 		ac.put_number(quarter, head_ctx);
-		// the voicing as alternating runs, starting with an unvoiced one, and the pitch of each voiced run
-		// as its first pitch and the changes after it
-		int prev = 0, voiced = 0;
+		// the voicing as alternating runs, starting with an unvoiced one
+		int voiced = 0;
 		for (int t = 0; t < frames;) {
 			int u = t;
 			while (u < frames && voice.pitch[u] <= 0)
@@ -361,48 +363,58 @@ struct Codec
 			while (v < frames && voice.pitch[v] > 0)
 				++v;
 			ac.put_number(v - u - 1, voiced_ctx);
-			int p = pitch_index(voice.pitch[u]), change = 0;
-			ac.put_signed(p - prev, first_ctx);
-			prev = p;
-			for (int i = u + 1; i < v; ++i) {
-				p = pitch_index(voice.pitch[i]);
-				int c = (change > 0) - (change < 0) + 1;
-				change = p - prev;
-				ac.put_signed(change, change_ctx + c * ACBase::signed_contexts);
-				prev = p;
-			}
 			voiced += v - u;
 			t = v;
 		}
-		// the mix of the voiced frames, as an image of its own, on the scale of mix_scale minus its mean
+		// the pitch of all frames and the mix of the voiced frames, one after the other, as images of their own minus
+		// their means: the pitch in quarters of a semitone on the scale of pitch_scale, the mix on that of mix_scale
+		value *pit = temp, *mix = temp + frames;
 		int mixes = voiced * mix_width;
 		images = 0;
 		if (voiced) {
-			value mean = 0;
+			value pitch_mean = 0, mix_mean = 0;
+			// the unvoiced frames get the pitch on a line from the voiced frame before to the one after, as the
+			// decoder ignores it there, so the image has no jumps for the wavelet where a voiced run ends
+			for (int t = 0, prev = -1; t <= frames; ++t) {
+				if (t < frames && voice.pitch[t] <= 0)
+					continue;
+				value b = t < frames ? pitch_quarters(voice.pitch[t]) : prev >= 0 ? pit[prev] : 0;
+				value a = prev >= 0 ? pit[prev] : b;
+				for (int i = prev + 1; i < t; ++i)
+					pit[i] = a + (b - a) * (i - prev) / (t - prev);
+				if (t < frames) {
+					pit[t] = b;
+					pitch_mean += b;
+				}
+				prev = t;
+			}
 			for (int t = 0, n = 0; t < frames; ++t) {
 				if (voice.pitch[t] <= 0)
 					continue;
-				for (int b = 0; b < mix_width; ++b) {
-					temp[n * mix_width + b] = mix_scale * voice.mix[t * voice_type::mix_bands + 1 + b];
-					mean += temp[n * mix_width + b];
-				}
+				for (int b = 0; b < mix_width; ++b)
+					mix_mean += mix[n * mix_width + b] = mix_scale * voice.mix[t * voice_type::mix_bands + 1 + b];
 				++n;
 			}
-			int mix_level = std::min(std::max(int(std::nearbyint(mean / mixes)), 0), int(mix_scale));
+			int pitch_level = std::min(std::max(int(std::nearbyint(pitch_mean / voiced)), 0), pitch_max);
+			int mix_level = std::min(std::max(int(std::nearbyint(mix_mean / mixes)), 0), int(mix_scale));
+			ac.put_signed(pitch_level, pitch_level_ctx);
 			ac.put_signed(mix_level, mix_level_ctx);
+			for (int i = 0; i < frames; ++i)
+				pit[i] = pitch_scale * (pit[i] - pitch_level);
 			for (int i = 0; i < mixes; ++i)
-				temp[i] -= mix_level;
-			arrange(voiced, mix_width, 0, mix_ctx);
+				mix[i] -= mix_level;
+			arrange(frames, 1, 0, pitch_ctx);
+			arrange(voiced, mix_width, frames, mix_ctx);
 		}
 		// then the envelope, minus its mean
-		value *env = temp + mixes, mean = 0;
+		value *env = mix + mixes, mean = 0;
 		for (int i = 0; i < coefs; ++i)
 			mean += env[i] = std::min(std::max(voice.envelope[i], envelope_min), envelope_max);
 		int level = int(std::nearbyint(mean / std::max(coefs, 1)));
 		ac.put_signed(level, level_ctx);
 		for (int i = 0; i < coefs; ++i)
 			env[i] -= level;
-		arrange(frames, bands, mixes, 0);
+		arrange(frames, bands, (voiced ? frames : 0) + mixes, 0);
 		if (encode_images(&ac, step))
 			ac.flush();
 		return bits.bytes();
@@ -421,7 +433,8 @@ struct Codec
 		int length = frames ? std::min(frames * hop - 1, int(voice_type::audio_max)) : 0, coefs = frames * bands;
 		voice->length = length;
 		voice->frames = frames;
-		int prev = 0, voiced = 0;
+		// voiced frames are marked for now, and get their pitch from the image
+		int voiced = 0;
 		for (int t = 0; t < frames;) {
 			int u = ac.get_number(unvoiced_ctx);
 			if (u < 0 || t + u > frames)
@@ -431,50 +444,42 @@ struct Codec
 			t += u;
 			if (t == frames)
 				break;
-			int v = ac.get_number(voiced_ctx), first;
-			if (v < 0 || t + v + 1 > frames || !ac.get_signed(&first, first_ctx))
+			int v = ac.get_number(voiced_ctx);
+			if (v < 0 || t + v + 1 > frames)
 				return false;
-			int p = prev + first, change = 0;
-			if (p < 0 || p > pitch_max)
-				return false;
-			voice->pitch[t] = pitch_value(p);
-			for (int i = t + 1; i <= t + v; ++i) {
-				int c = (change > 0) - (change < 0) + 1;
-				if (!ac.get_signed(&change, change_ctx + c * ACBase::signed_contexts))
-					return false;
-				p += change;
-				if (p < 0 || p > pitch_max)
-					return false;
-				voice->pitch[i] = pitch_value(p);
-			}
-			prev = p;
+			for (int i = t; i <= t + v; ++i)
+				voice->pitch[i] = 1;
 			voiced += v + 1;
 			t += v + 1;
 		}
-		int mixes = voiced * mix_width, mix_level = 0, level;
+		int mixes = voiced * mix_width, pitch_level = 0, mix_level = 0, level;
 		images = 0;
 		if (voiced) {
-			if (!ac.get_signed(&mix_level, mix_level_ctx) || mix_level < 0 || mix_level > mix_scale)
+			if (!ac.get_signed(&pitch_level, pitch_level_ctx) || pitch_level < 0 || pitch_level > pitch_max ||
+					!ac.get_signed(&mix_level, mix_level_ctx) || mix_level < 0 || mix_level > mix_scale)
 				return false;
-			arrange(voiced, mix_width, 0, mix_ctx);
+			arrange(frames, 1, 0, pitch_ctx);
+			arrange(voiced, mix_width, frames, mix_ctx);
 		}
 		if (!ac.get_signed(&level, level_ctx) || level < envelope_min || level > envelope_max)
 			return false;
-		arrange(frames, bands, mixes, 0);
+		arrange(frames, bands, (voiced ? frames : 0) + mixes, 0);
 		if (!decode_images(&ac, step))
 			return false;
+		const value *pit = temp, *mix = temp + (voiced ? frames : 0);
 		for (int i = 0; i < frames * voice_type::mix_bands; ++i)
 			voice->mix[i] = 0;
 		for (int t = 0, n = 0; t < frames; ++t) {
 			if (voice->pitch[t] <= 0)
 				continue;
+			voice->pitch[t] = pitch_hertz(pit[t] / pitch_scale + pitch_level);
 			value *m = voice->mix + t * voice_type::mix_bands;
 			m[0] = 1;
 			for (int b = 0; b < mix_width; ++b)
-				m[1 + b] = std::min(std::max((temp[n * mix_width + b] + mix_level) / mix_scale, value(0)), value(1));
+				m[1 + b] = std::min(std::max((mix[n * mix_width + b] + mix_level) / mix_scale, value(0)), value(1));
 			++n;
 		}
-		const value *env = temp + mixes;
+		const value *env = mix + mixes;
 		for (int i = 0; i < coefs; ++i)
 			voice->envelope[i] = std::min(std::max(env[i] + level, envelope_min), envelope_max);
 		return true;

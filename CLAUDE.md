@@ -72,8 +72,8 @@ README.md for usage and how it works.
   16000 Hz, coded at 1200 bits per second by `encode(1200, 0)` of
   `voice_16000.wasm`, as the page saves them. The page offers them, opens
   with the first, and
-  `check.mjs` decodes them with each module. When the mix went into the
-  planes of the envelope, they were decoded and coded again at 1200 bits per
+  `check.mjs` decodes them with each module. When the mix and then the
+  pitch went into the planes of the envelope, they were decoded and coded again at 1200 bits per
   second by a program that isn't kept. They stay as they are: as the format is frozen, they must decode however the analysis
   or the encoder changes. Don't recode them, and don't commit the
   recordings.
@@ -295,9 +295,26 @@ so code must:
   of them decodes to the same voice at the others, but not at 8000 Hz, whose
   bands end at 4 kHz. The decoder makes the voice as
   long as its last frame reaches, up to 10 ms longer than the recording. The voicing goes as alternating runs
-  of unvoiced and voiced frames, the pitch of each voiced run in quarters of
-  a semitone, its first against the last of the run before, then its
-  changes: about 160 to 210 bits per second of speech. Eighths of a semitone
+  of unvoiced and voiced frames, exactly. The pitch of each voiced run went
+  in quarters of a semitone, its first against the last of the run before,
+  then its changes, exactly: about 160 to 210 bits per second of speech, which
+  left a short male voice undecodable below about 400 bits per second. Now the pitch is an
+  image of one band over all frames, in quarters of a semitone above 50 Hz
+  minus their mean, eight steps to the quarter, a 32nd of a semitone, about
+  3 cents, counting as a dB of the envelope, through the same wavelet and
+  into the same bit planes, before the mix and the envelope in each plane.
+  The unvoiced frames get the pitch on a line from the voiced frame before
+  to the one after, which the decoder ignores: with only the voiced frames
+  one after the other, the jump from one voiced run to the next rang. On the
+  short male voice, the decoded pitch is off by about 50 cents RMS at 400
+  bits per second, 37 at 600, 25 at 800, 15 at 1200 and 7 at 2000, and the
+  voice decodes from 300 bits per second. Its spectra, measured as for the
+  envelope, against the exact pitch of before, got from 18.7 to 9.6 dB from
+  the original at 400 bits per second, 8.9 to 8.4 at 500 and 7.0 to 6.7 at
+  600, and from 800 on stayed within about a tenth, 0.12 further at 2000.
+  The same with frames of 3.33 ms was 0.3 to 1.5 dB further at every
+  bitrate. What follows on the pitch was measured with the exact pitch.
+  Eighths of a semitone
   took 40 to 60 bits per second more, while the pitch of the synthesis
   analyzed again moved only about a cent more in the median with quarters,
   less than the synthesis itself moves it, so the envelope gets those bits.
@@ -348,20 +365,21 @@ so code must:
   contexts, by more neighbours, by the finest subbands or for the first bit
   after a coefficient became significant, gained less than 1%.
 - The format of the coded voice is frozen, until it changes for good. The
-  mix went into the bit planes of the envelope. It has no header, magic or
+  mix and then the pitch went into the bit planes of the envelope. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
-  voicing runs with the pitch, the mean of the mix when a frame is voiced,
-  the mean of the envelope, and then the images of both, the mix first, in
-  the same bit planes. Don't change what
+  voicing runs, the means of the pitch and of the mix when a frame is voiced,
+  the mean of the envelope, and then the images of all three, the pitch
+  first and the envelope last, in the same bit planes. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
   adapt, the Elias gamma codes, the wavelet and its levels, the order of the
   subbands and of the coefficients within them, their weights, the dead zone,
-  the steps of the pitch, the scale of the mix, the 32 bands and 8 mix bands up to 8
+  the scales of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
   kHz, and frames of 10 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
   bias of what it lacks or the synthesis. The decoder refuses what no encoder
-  writes: a pitch outside 0 to 159 steps, 50 to 497.6 Hz, a mean of the mix
+  writes: a mean of the pitch outside 0 to 159 quarters of a semitone, 50 to
+  497.6 Hz, and keeps the pitch within 50 to 500 Hz, a mean of the mix
   outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB, a step
   above 400 quarters or more than 28 planes, and keeps the envelope within
   -300 to 100 dB, which the encoder clamps it to. Real voices stay within
