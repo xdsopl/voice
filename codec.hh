@@ -52,6 +52,8 @@ struct Codec
 	int subbands, sub_planes[subbands_max];
 	// where each image starts in temp, its frames and its bands
 	int images, image_start[3], image_frames[3], image_width[3];
+	// an impulse through the inverse wavelet, and the norm of what comes out at each level, the lowpass first
+	value impulse[frames_max], response[frames_max], norms[32], band_norms[bands];
 
 	// the levels of the wavelet over n samples, and for each sample at which level it became highpass, zero for the lowpass
 	static int levels(int *level, int n)
@@ -65,6 +67,39 @@ struct Codec
 				level[i] = count;
 		}
 		return count;
+	}
+	// the L2 norm of what the inverse wavelet over n samples makes of a coefficient of one at index c
+	value norm_at(int n, int c)
+	{
+		for (int i = 0; i < n; ++i)
+			impulse[i] = i == c ? 1 : 0;
+		int sizes[32], steps = 0;
+			for (int m = n; m >= 2 * length_min; m = (m + 1) / 2)
+				sizes[steps++] = m;
+		while (steps--) {
+			icdf97(response, impulse, sizes[steps], 1, 1);
+			for (int i = 0; i < sizes[steps]; ++i)
+				impulse[i] = response[i];
+		}
+		value sum = 0;
+		for (int i = 0; i < n; ++i)
+			sum += impulse[i] * impulse[i];
+		return std::sqrt(sum);
+	}
+	// of each of the count levels over n samples, the lowpass first, at the coefficient in the middle of the level,
+	// as those near the ends differ only a little
+	void level_norms(value *norm, const int *level, int n, int count)
+	{
+		for (int l = 0; l <= count; ++l) {
+			int lo = n, hi = 0;
+			for (int i = 0; i < n; ++i) {
+				if (level[i] == l) {
+					lo = std::min(lo, i);
+					hi = std::max(hi, i);
+				}
+			}
+			norm[l] = norm_at(n, (lo + hi) / 2);
+		}
 	}
 	// the subbands of an image of frames by W at temp + offset after those arranged before, coded in the contexts from
 	// base on, from coarse to fine, each in the order of its frames: first the lowpass in time and frequency, then by the
@@ -81,6 +116,11 @@ struct Codec
 		// the levels over time where the coefficients of this image will go
 		int *time = coef + pos, freq[bands];
 		int tl = levels(time, frames), fl = levels(freq, W);
+		// so a step of each subband is as large after the inverse wavelet as any other: the bit planes of all of them
+		// weigh the same, which the wavelet doesn't keep by itself, at about 0.8 to 1.3
+		level_norms(norms, time, frames, tl);
+		for (int b = 0; b < W; ++b)
+			band_norms[b] = norm_at(W, b);
 		auto far = [](int level, int count) { return level ? count + 1 - level : 0; };
 		for (int sum = 0; sum <= tl + fl; ++sum) {
 			for (int ft = 0; ft <= tl && ft <= sum; ++ft) {
@@ -102,6 +142,7 @@ struct Codec
 						order[pos] = offset + t * W + b;
 						// the finest changes over time are heard the least
 						weight[pos] = ft == tl && tl ? 2 : ft == tl - 1 && tl > 1 ? value(1.41421356237309504880) : 1;
+						weight[pos] /= norms[time[t]] * band_norms[b];
 						++pos;
 					}
 				}

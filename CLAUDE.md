@@ -68,14 +68,10 @@ README.md for usage and how it works.
   module and analyzing the synthesis of what it decoded in place of an
   original. As in ROBUSTO, listen always starts over, with the microphone
   first and then a new audio context, and leaving the page lets go of both.
-- `examples/`: two recordings of the author, as Rick and as a robot, coded
-  at 1200 bits per second by `encode(1200, 0)` of the module at 16000 Hz
-  the page had then, as the page saves them, and when the frames went from
-  10 ms to 3.33 ms, decoded, each frame between two linear in the envelope,
-  the mix and the logarithm of the pitch and voiced as the nearer, and coded
-  again at 1200 bits per second by a program that isn't kept, 5382 and 1563
-  frames, and so again from the same frames of 10 ms when the mix and then
-  the pitch went into the planes of the envelope. The page offers them, opens with the first, and
+- `examples/`: two recordings of the author, as Rick and as a robot, at
+  16000 Hz, resampled to 48000 Hz and coded at 1200 bits per second by
+  `encode(1200, 0, 1)` of `voice_48000.wasm`, as the page saves them, 5380
+  and 1562 frames. The page offers them, opens with the first, and
   `check.mjs` decodes them with each module and checks their frames. They
   stay as they are: as the format is frozen, they must decode however the analysis
   or the encoder changes. Don't recode them, and don't commit the
@@ -348,7 +344,16 @@ so code must:
   coefficient becomes significant, with its sign when it does, then a bit
   more of each that already was. Each subband skips the planes above its
   largest coefficient. Cutting this anywhere is what sets the bitrate,
-  so the decoder gets the coarse envelope first. The finest subband over time
+  so the decoder gets the coarse envelope first. A step of each subband
+  counts as large as it comes out of the inverse wavelet, which keeps the
+  subbands at about 0.8 to 1.3 by itself: each band of the frequencies by
+  the norm of a coefficient of one there, and each level over time by that
+  of the one in the middle of the level, as only a few near the ends differ
+  and those over all frames would take too long. So a bit plane weighs the
+  same in every subband, and in the pitch, the mix and the envelope alike.
+  On three voices, this got the spectra up to 0.9 dB closer at 400 to 1200
+  bits per second, most on the shortest, and within a few hundredths at
+  2000, more than with frames of 10 ms, 0.1 to 0.7 dB at 400 to 800. The finest subband over time
   counts in steps twice as large and the next in steps of the square root of
   two: the quickest changes are heard the least, and that saves 15 to 20% at
   the same distance of the spectra. The decoder puts what it lacks of a
