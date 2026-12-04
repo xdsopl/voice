@@ -69,7 +69,12 @@ README.md for usage and how it works.
   the bitrate changes, and keeps the hiss in `localStorage`. It saves the coded bytes as a
   `.voice` file, and opens one, or one of `examples/`, by decoding it in the
   module and analyzing the synthesis of what it decoded in place of an
-  original. As in ROBUSTO, listen always starts over, with the microphone
+  original. The original WAV group plays and saves a recording or an audio
+  file, the original VOICE group the decoded `.voice` file, whose bytes the
+  page keeps to decode them again by `synthesize_coded()` when the hiss
+  changes, leaving the analysis as it was, and the synthesis group the
+  synthesis of that analysis. The hiss slider sits with the decoded file and
+  acts on the synthesis too, as both go through the decoder. As in ROBUSTO, listen always starts over, with the microphone
   first and then a new audio context, and leaving the page lets go of both.
 - `examples/`: recordings of the author: two as Rick and as a robot, at
   16000 Hz, coded at 1200 bits per second by `encode(1200, 0, 1)` of

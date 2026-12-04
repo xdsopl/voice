@@ -49,9 +49,15 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <label>example <select id="example"><option value="">none</option><option value="examples/rick_1200.voice">rick, 1200 bit/s</option><option value="examples/roboto_1200.voice">robot, 1200 bit/s</option><option value="examples/test_1200.voice">test one two, 1200 bit/s</option></select></label>
 </fieldset>
 <fieldset>
-<legend>original</legend>
+<legend>original WAV</legend>
 <button id="play" disabled>play original</button>
 <button id="save" disabled>save WAV</button>
+</fieldset>
+<fieldset>
+<legend>original VOICE</legend>
+<button id="play-decoded" disabled>play decoded</button>
+<button id="save-decoded" disabled>save WAV</button>
+<label>hiss <input type="range" id="hiss" min="-25" max="12" value="0" title="the noise above 8 kHz against the top of the envelope, at 44100 and 48000 Hz, for the decoded file and the synthesis alike, none at all the way left, costs no bits"> <span id="hiss-value"></span></label>
 </fieldset>
 <fieldset>
 <legend>synthesis from the analysis</legend>
@@ -60,7 +66,6 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <label><input type="checkbox" id="monotone"> monotone</label>
 <label>at <input type="range" id="monotone-pitch" min="50" max="400" value="140"> <span id="monotone-value"></span></label>
 <label>noise <input type="range" id="noise" min="0" max="100" value="100" title="the noise of voiced frames, from all harmonic to as analyzed, coded in fewer bits when less"> <span id="noise-value"></span></label>
-<label>hiss <input type="range" id="hiss" min="-25" max="12" value="0" title="the noise above 8 kHz against the top of the envelope, at 44100 and 48000 Hz, none at all the way left, costs no bits"> <span id="hiss-value"></span></label>
 </fieldset>
 <fieldset>
 <legend>coded</legend>
@@ -145,7 +150,8 @@ function label_step(fmax, size, pixels) {
 }
 
 /* analyze the samples at rate and keep copies of everything the views need */
-function analyze(samples) {
+/* the samples of a recording, or those decoded from a coded voice with its bytes, which stand in for a recording */
+function analyze(samples, coded = null) {
 	const length = Math.min(samples.length, wasm.audio_max());
 	samples = samples.slice(0, length);
 	new Float32Array(wasm.memory.buffer, wasm.audio(), length).set(samples);
@@ -158,7 +164,7 @@ function analyze(samples) {
 	const cmax = wasm.candidate_max(), hmax = wasm.harmonic_max(), bins = wasm.bin_count(), nbands = wasm.band_count();
 	const f32 = (ptr, n) => new Float32Array(buffer, ptr, n).slice();
 	result = {
-		samples, frames, cmax, hmax, bins,
+		samples, coded, frames, cmax, hmax, bins,
 		hop: wasm.hop_length(), range: wasm.spectrogram_range(),
 		energy: f32(wasm.energy(), frames),
 		pitch: f32(wasm.pitch(), frames),
@@ -191,7 +197,9 @@ function analyze(samples) {
 		$("monotone-pitch").value = Math.round(voiced_pitch[voiced_pitch.length >> 1]);
 	show_monotone();
 	show_bitrate();
-	$("play").disabled = $("save").disabled = $("play-synthesis").disabled = $("save-synthesis").disabled = $("save-coded").disabled = false;
+	$("play").disabled = $("save").disabled = !!coded;
+	$("play-decoded").disabled = $("save-decoded").disabled = !coded;
+	$("play-synthesis").disabled = $("save-synthesis").disabled = $("save-coded").disabled = false;
 	status((length / rate).toFixed(2) + " s, " + frames + " frames, " + voiced + " voiced, analyzed in " + time.toFixed(0) + " ms");
 	draw();
 }
@@ -663,7 +671,21 @@ function synthesis() {
 	return result.synthesis.samples;
 }
 
-const play_labels = { original: "play original", synthesis: "play synthesis" };
+/* the coded voice that was opened, decoded again at the hiss, kept until the hiss changes, the analysis stays as it was */
+function decoded() {
+	const hiss = hiss_level();
+	if (result.decoded.hiss != hiss) {
+		const bytes = result.coded.length;
+		new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(result.coded);
+		wasm.set_hiss(hiss);
+		const length = wasm.synthesize_coded(0, bytes);
+		result.decoded = { hiss, samples: length < 0 ? result.samples : new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice() };
+	}
+	return result.decoded.samples;
+}
+
+const play_labels = { original: "play original", decoded: "play decoded", synthesis: "play synthesis" };
+const play_buttons = { original: "play", decoded: "play-decoded", synthesis: "play-synthesis" };
 function stop_playing() {
 	if (!playing)
 		return;
@@ -678,7 +700,7 @@ async function play(which) {
 	stop_playing();
 	if (!result)
 		return;
-	const samples = which == "synthesis" ? synthesis() : result.samples;
+	const samples = which == "synthesis" ? synthesis() : which == "decoded" ? decoded() : result.samples;
 	/* a new context while not listening, which keeps its own */
 	const ctx = audio_context(!listening);
 	const buffer = ctx.createBuffer(1, samples.length, rate);
@@ -688,7 +710,7 @@ async function play(which) {
 	source.connect(ctx.destination);
 	const offset = view.mark / 100;
 	source.start(0, offset);
-	const button = which == "synthesis" ? "play-synthesis" : "play";
+	const button = play_buttons[which];
 	playing = { source, start: ctx.currentTime, offset, frame: view.mark, which, button };
 	source.onended = stop_playing;
 	$(button).textContent = "pause";
@@ -707,7 +729,7 @@ async function play(which) {
 	follow();
 }
 
-for (const [button, which] of [["play", "original"], ["play-synthesis", "synthesis"]]) {
+for (const [which, button] of Object.entries(play_buttons)) {
 	$(button).addEventListener("click", () => {
 		if (playing && playing.which == which) {
 			view.mark = playing.frame;
@@ -778,7 +800,8 @@ async function open_coded(name, read) {
 		if (length < 0)
 			throw new Error("not a coded voice, or too little of one");
 		const samples = new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice();
-		analyze(samples);
+		analyze(samples, data.slice(0, bytes));
+		result.decoded = { hiss: hiss_level(), samples };
 		status("decoded " + bytes + " bytes, " + Math.round(8 * bytes * rate / Math.max(length, 1)) + " bit/s, " + $("status").textContent);
 	} catch (error) {
 		status("couldn't open " + name + ": " + error.message, true);
@@ -1135,6 +1158,10 @@ $("save-coded").addEventListener("click", () => {
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
+$("save-decoded").addEventListener("click", () => {
+	if (result && result.coded)
+		save_wav(decoded(), "decoded.wav");
+});
 $("save-synthesis").addEventListener("click", () => {
 	if (result)
 		save_wav(synthesis(), ($("coded").checked ? "coded_" : "") + ($("monotone").checked ? "monotone.wav" : "synthesis.wav"));
@@ -1168,15 +1195,16 @@ function show_bitrate() {
 		text += last.failed ? ", too few to decode" : ", " + last.bytes + " bytes";
 	$("bitrate-value").textContent = text;
 }
-/* a change of the monotone, the noise, the hiss or the bitrate while the synthesis plays goes on from where it is */
-function synthesis_changed() {
+/* a change of the monotone, the noise, the hiss or the bitrate while the synthesis plays goes on from where it is,
+   and of the hiss while the decoded voice plays too */
+function synthesis_changed(event) {
 	show_monotone();
 	show_noise();
 	show_hiss();
 	show_bitrate();
-	if (playing && playing.which == "synthesis") {
+	if (playing && (playing.which == "synthesis" || playing.which == "decoded" && event && event.target.id == "hiss")) {
 		view.mark = playing.frame;
-		play("synthesis");
+		play(playing.which);
 	}
 }
 $("monotone-pitch").addEventListener("input", show_monotone);
