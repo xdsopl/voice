@@ -68,11 +68,13 @@ README.md for usage and how it works.
   module and analyzing the synthesis of what it decoded in place of an
   original. As in ROBUSTO, listen always starts over, with the microphone
   first and then a new audio context, and leaving the page lets go of both.
-- `examples/`: two recordings of the author, as Rick and as a robot, at
+- `examples/`: recordings of the author: two as Rick and as a robot, at
   16000 Hz, coded at 1200 bits per second by `encode(1200, 0, 1)` of
   `voice_16000.wasm`, as the page saves them, from the recordings again when
-  the mix and then the pitch went into the planes of the envelope. The page
-  offers them, opens with the first, and
+  the mix and then the pitch went into the planes of the envelope, and a
+  third of the author saying "test one two", recorded close with a headset at
+  48000 Hz, the voice that showed the warble, coded the same way by
+  `voice_48000.wasm`. The page offers them, opens with the first, and
   `check.mjs` decodes them with each module. They stay as they are: as the format is frozen, they must decode however the analysis
   or the encoder changes. Don't recode them, and don't commit the
   recordings.

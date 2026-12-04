@@ -14,7 +14,7 @@ and finds the commits that have it.
 import { BLAKE2s } from "./blake2s.js";
 
 /* every file the page loads, this one included: a file missing here doesn't change the fingerprint */
-export const page_files = ["index.html", "version.js", "blake2s.js", "voice_16000.wasm", "voice_44100.wasm", "voice_48000.wasm", "examples/rick_1200.voice", "examples/roboto_1200.voice"];
+export const page_files = ["index.html", "version.js", "blake2s.js", "voice_16000.wasm", "voice_44100.wasm", "voice_48000.wasm", "examples/rick_1200.voice", "examples/roboto_1200.voice", "examples/test_1200.voice"];
 
 /* the first 4 bytes of BLAKE2s-256 over each name, a zero byte, its length as u32 little endian and its bytes, as 8 hex digits */
 export function fingerprint(files) {
