@@ -69,12 +69,11 @@ README.md for usage and how it works.
   original. As in ROBUSTO, listen always starts over, with the microphone
   first and then a new audio context, and leaving the page lets go of both.
 - `examples/`: two recordings of the author, as Rick and as a robot, at
-  16000 Hz, coded at 1200 bits per second by `encode(1200, 0)` of
-  `voice_16000.wasm`, as the page saves them. The page offers them, opens
-  with the first, and
-  `check.mjs` decodes them with each module. When the mix and then the
-  pitch went into the planes of the envelope, they were decoded and coded again at 1200 bits per
-  second by a program that isn't kept. They stay as they are: as the format is frozen, they must decode however the analysis
+  16000 Hz, coded at 1200 bits per second by `encode(1200, 0, 1)` of
+  `voice_16000.wasm`, as the page saves them, from the recordings again when
+  the mix and then the pitch went into the planes of the envelope. The page
+  offers them, opens with the first, and
+  `check.mjs` decodes them with each module. They stay as they are: as the format is frozen, they must decode however the analysis
   or the encoder changes. Don't recode them, and don't commit the
   recordings.
 - `check.mjs`: the Node.js check of the module and the native program (see
