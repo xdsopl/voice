@@ -212,7 +212,15 @@ so code must:
   these rates, 3528 = 2^3 3^2 7^2 at 44100 Hz and 3840 = 2^8 3 5 at 48000 Hz
   twice over. The harmonics, the envelope and the mix go up to `band_max`, 8
   kHz, the band of a wide band speech codec, or half the rate below 16000 Hz,
-  and the synthesis has nothing above it. Analyzed at 44100 or 48000 Hz,
+  and above it, up to half the rate, the synthesis has only noise at the
+  level of the top of the envelope, falling 6 dB per octave, in voiced and
+  unvoiced frames alike. Without it, a voice recorded close with a headset
+  sounded unnatural, as if warbling, while the same voice recorded further
+  away, with more of the room, did less: noise added above 8 kHz after the
+  synthesis took that away, and white noise over the whole band 30 or 40 dB
+  below the speech didn't. It needs no bits, and the analysis of the
+  synthesis doesn't see it, as the pitch search loses what is above 8 kHz.
+  Analyzed at 44100 or 48000 Hz,
   recordings resampled from 16000 Hz keep their pitch within about 0.1 to 0.5
   cents in the median, and all but 0 to 4 frames their voicing, and the
   synthesis below 7 kHz differs from the one at 16000 Hz by less than 0.1 dB

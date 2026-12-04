@@ -87,10 +87,14 @@ struct Synth
 		for (int i = 0; i < spec_fft; ++i)
 			fdom[i] = 0;
 		value power = 0;
-		// nothing above the band of the envelope
-		for (int i = 1; i < bins && i * bin < voice_type::band_max; ++i) {
-			value dB = voice.envelope_at(t, i * bin);
-			value share = voice.pitch[t] > 0 ? 1 - voice.mix_at(t, i * bin) : 1;
+		// above the band of the envelope, all noise at the level of its top, falling 6 dB per octave: without it, a
+		// voice recorded close sounded unnatural, as if warbling, and carrying the hiss on to half the rate took that
+		// away, as the reverberation of a recording further away did
+		for (int i = 1; i < bins; ++i) {
+			value f = i * bin;
+			bool above = f > voice_type::band_max;
+			value dB = voice.envelope_at(t, f) - (above ? value(6.0205999132796239) * DSP::log2(f / voice_type::band_max) : 0);
+			value share = voice.pitch[t] > 0 && !above ? 1 - voice.mix_at(t, f) : 1;
 			power += share * DSP::exp10(dB / 10);
 			value mag = std::sqrt(share) * amplitude(dB);
 			value phase = DSP::Const<value>::TwoPi() * uniform();
