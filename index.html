@@ -60,6 +60,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <label><input type="checkbox" id="monotone"> monotone</label>
 <label>at <input type="range" id="monotone-pitch" min="50" max="400" value="140"> <span id="monotone-value"></span></label>
 <label>noise <input type="range" id="noise" min="0" max="100" value="100" title="the noise of voiced frames, from all harmonic to as analyzed, coded in fewer bits when less"> <span id="noise-value"></span></label>
+<label>hiss <input type="range" id="hiss" min="-25" max="12" value="0" title="the noise above 8 kHz against the top of the envelope, at 44100 and 48000 Hz, none at all the way left, costs no bits"> <span id="hiss-value"></span></label>
 </fieldset>
 <fieldset>
 <legend>coded</legend>
@@ -645,9 +646,10 @@ function bitrate() {
    kept until the monotone or the bitrate changes */
 function synthesis() {
 	const monotone = $("monotone").checked ? Number($("monotone-pitch").value) : 0;
-	const bits = $("coded").checked ? bitrate() : 0, noise = noise_amount();
-	if (!result.synthesis || result.synthesis.monotone != monotone || result.synthesis.bits != bits || result.synthesis.noise != noise) {
+	const bits = $("coded").checked ? bitrate() : 0, noise = noise_amount(), hiss = hiss_level();
+	if (!result.synthesis || result.synthesis.monotone != monotone || result.synthesis.bits != bits || result.synthesis.noise != noise || result.synthesis.hiss != hiss) {
 		let length, bytes = 0;
+		wasm.set_hiss(hiss);
 		if (bits) {
 			bytes = wasm.encode(bits, monotone, noise);
 			length = wasm.synthesize_coded(monotone, bytes);
@@ -655,7 +657,7 @@ function synthesis() {
 			length = wasm.synthesize(monotone, noise);
 		}
 		const samples = length < 0 ? new Float32Array(result.samples.length) : new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice();
-		result.synthesis = { monotone, bits, noise, bytes, failed: length < 0, samples };
+		result.synthesis = { monotone, bits, noise, hiss, bytes, failed: length < 0, samples };
 		show_bitrate();
 	}
 	return result.synthesis.samples;
@@ -771,6 +773,7 @@ async function open_coded(name, read) {
 		const data = new Uint8Array(await read());
 		const bytes = Math.min(data.length, wasm.coded_max());
 		new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(data.subarray(0, bytes));
+		wasm.set_hiss(hiss_level());
 		const length = wasm.decode(bytes);
 		if (length < 0)
 			throw new Error("not a coded voice, or too little of one");
@@ -917,8 +920,8 @@ async function stop_listening() {
 }
 
 $("listen").addEventListener("click", start_listening);
-/* the cuts and the delay as they were last set, kept by the browser, which may refuse */
-for (const id of ["cut-press", "cut-release", "delay"]) {
+/* the cuts, the delay and the hiss as they were last set, kept by the browser, which may refuse */
+for (const id of ["cut-press", "cut-release", "delay", "hiss"]) {
 	try {
 		const kept = localStorage.getItem("voice-" + id);
 		if (kept != null)
@@ -1144,6 +1147,15 @@ function noise_amount() {
 function show_noise() {
 	$("noise-value").textContent = $("noise").value + "%";
 }
+/* the hiss above 8 kHz in dB against the top of the envelope, -100 for none, all the way left */
+function hiss_level() {
+	const value = Number($("hiss").value);
+	return value <= Number($("hiss").min) ? -100 : value;
+}
+function show_hiss() {
+	const level = hiss_level();
+	$("hiss-value").textContent = level <= -100 ? "off" : (level > 0 ? "+" : "") + level + " dB";
+}
 function show_monotone() {
 	const f = Number($("monotone-pitch").value);
 	$("monotone-value").textContent = f + " Hz " + note(f).split(" ")[0];
@@ -1156,10 +1168,11 @@ function show_bitrate() {
 		text += last.failed ? ", too few to decode" : ", " + last.bytes + " bytes";
 	$("bitrate-value").textContent = text;
 }
-/* a change of the monotone, the noise or the bitrate while the synthesis plays goes on from where it is */
+/* a change of the monotone, the noise, the hiss or the bitrate while the synthesis plays goes on from where it is */
 function synthesis_changed() {
 	show_monotone();
 	show_noise();
+	show_hiss();
 	show_bitrate();
 	if (playing && playing.which == "synthesis") {
 		view.mark = playing.frame;
@@ -1168,8 +1181,9 @@ function synthesis_changed() {
 }
 $("monotone-pitch").addEventListener("input", show_monotone);
 $("noise").addEventListener("input", show_noise);
+$("hiss").addEventListener("input", show_hiss);
 $("bitrate").addEventListener("input", show_bitrate);
-for (const id of ["monotone-pitch", "monotone", "noise", "bitrate", "coded"])
+for (const id of ["monotone-pitch", "monotone", "noise", "hiss", "bitrate", "coded"])
 	$(id).addEventListener("change", synthesis_changed);
 
 function show_top() {
@@ -1186,6 +1200,7 @@ window.addEventListener("resize", draw);
 show_top();
 show_monotone();
 show_noise();
+show_hiss();
 show_bitrate();
 
 /* the page opens with the first example, until a voice of one's own replaces it */

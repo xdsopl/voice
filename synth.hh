@@ -33,8 +33,11 @@ struct Synth
 	value audio[audio_max];
 	int length;
 	unsigned seed;
+	// the level of the noise above the band of the envelope in dB against the top of the envelope, none at or below hiss_off
+	static constexpr value hiss_off = -100;
+	value hiss;
 
-	Synth() : length(0), seed(1)
+	Synth() : length(0), seed(1), hiss(0)
 	{
 		for (int i = 0; i < noise_len; ++i)
 			noise_win[i] = DSP::sin(DSP::Const<value>::Pi() * (i + value(0.5)) / noise_len) * DSP::Const<value>::InvSqrtTwo();
@@ -87,13 +90,15 @@ struct Synth
 		for (int i = 0; i < spec_fft; ++i)
 			fdom[i] = 0;
 		value power = 0;
-		// above the band of the envelope, all noise at the level of its top, falling 6 dB per octave: without it, a
+		// above the band of the envelope, all noise at hiss dB against its top, falling 6 dB per octave: without it, a
 		// voice recorded close sounded unnatural, as if warbling, and carrying the hiss on to half the rate took that
 		// away, as the reverberation of a recording further away did
 		for (int i = 1; i < bins; ++i) {
 			value f = i * bin;
-			bool above = f > voice_type::band_max;
-			value dB = voice.envelope_at(t, f) - (above ? value(6.0205999132796239) * DSP::log2(f / voice_type::band_max) : 0);
+			bool above = f >= voice_type::band_max;
+			if (above && hiss <= hiss_off)
+				break;
+			value dB = voice.envelope_at(t, f) + (above ? hiss - value(6.0205999132796239) * DSP::log2(f / voice_type::band_max) : 0);
 			value share = voice.pitch[t] > 0 && !above ? 1 - voice.mix_at(t, f) : 1;
 			power += share * DSP::exp10(dB / 10);
 			value mag = std::sqrt(share) * amplitude(dB);

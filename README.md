@@ -49,6 +49,12 @@ And with a share of the noise after the bitrate, from 0 for all harmonic to 1 as
 ./analyze voice.wav coded.wav 0 1200 0.5
 ```
 
+And with a hiss after the noise, the level of the noise above 8 kHz in dB against the top of the envelope, 0 by default, none at -100, here 6 dB louder:
+
+```
+./analyze voice.wav coded.wav 0 1200 1 6
+```
+
 Convert other files with sox or ffmpeg, for example:
 
 ```
@@ -78,6 +84,6 @@ The views show the spectrogram with the harmonics, the mix of harmonics and nois
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.
 Play the original or the synthesis, with or without a monotone, which starts at the median pitch of the voice, as analyzed or coded with 500 to 4000 bits per second, and save either as WAV.
 A monotone is coded as one: its pitch costs next to nothing, and leaves 100 to 165 bits per second more to the envelope.
-The noise slider sets how much of the noise of voiced frames the synthesis and the coded voice keep, from all harmonic to as analyzed: less noise also leaves its bits to the envelope.
+The noise slider sets how much of the noise of voiced frames the synthesis and the coded voice keep, from all harmonic to as analyzed: less noise also leaves its bits to the envelope. The hiss slider sets the noise above 8 kHz, at 44100 and 48000 Hz, against the top of the envelope, from off to +12 dB: it costs no bits and the page keeps it.
 Save the coded voice as a `.voice` file of just those bytes, and open such a file, or one of the three examples of the author as Rick, as a robot and saying "test one two" at 1200 bits per second, the first of which the page opens with, to hear and see what a decoder gets of it: the page synthesizes it and analyzes that synthesis in place of an original, so saving it coded again codes the coded voice once more.
 The footer shows the version of the page, a fingerprint of the files it runs from: in a checkout, `make version` or `node version.mjs` prints the same, and `node version.mjs` with a fingerprint finds the commits that have it.

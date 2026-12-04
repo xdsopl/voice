@@ -42,7 +42,9 @@ README.md for usage and how it works.
   the synthesis from the voice coded into that many bits per second, at
   16000 Hz or more, coded at the monotone when there is one. A noise after
   the bitrate, from 0 to 1, scales the noise of voiced frames for the
-  synthesis and the encoder alike, by `scale_noise()`.
+  synthesis and the encoder alike, by `scale_noise()`, and a hiss after the
+  noise, in dB against the top of the envelope, 0 by default, sets the noise
+  above 8 kHz of the synthesis, none at -100 or below.
 - `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice`, a
   `Synth` and a `Codec`, and the stand-ins for standard headers it is built with, copied
   from ROBUSTO (see "WebAssembly module").
@@ -62,8 +64,9 @@ README.md for usage and how it works.
   the mix of that frame in the readout. The page computes the edges of the
   mix bands on the mel scale up to `band_limit()` as the module does. It plays the original or the
   synthesis of the module, as analyzed or coded, coded at the monotone when
-  it is on and with the noise of the noise slider, which it asks for again
-  when the monotone, the noise or the bitrate changes. It saves the coded bytes as a
+  it is on, with the noise of the noise slider and the hiss of the hiss
+  slider, which it asks for again when the monotone, the noise, the hiss or
+  the bitrate changes, and keeps the hiss in `localStorage`. It saves the coded bytes as a
   `.voice` file, and opens one, or one of `examples/`, by decoding it in the
   module and analyzing the synthesis of what it decoded in place of an
   original. As in ROBUSTO, listen always starts over, with the microphone
@@ -220,6 +223,10 @@ so code must:
   synthesis took that away, and white noise over the whole band 30 or 40 dB
   below the speech didn't. It needs no bits, and the analysis of the
   synthesis doesn't see it, as the pitch search loses what is above 8 kHz.
+  `hiss` of `Synth`, in dB against the top of the envelope, 0 by default,
+  moves that level, the hiss slider of the page from off to +12 dB: at
+  `hiss_off`, -100, or below, there is none, and the synthesis is exactly
+  what it was before the hiss, as the band starts at `band_max` itself.
   Analyzed at 44100 or 48000 Hz,
   recordings resampled from 16000 Hz keep their pitch within about 0.1 to 0.5
   cents in the median, and all but 0 to 4 frames their voicing, and the
@@ -507,7 +514,8 @@ so code must:
   frames at the monotone, unless that is zero, and leaves the analysis as it
   was. Both take the noise of voiced frames at `noise` times its share, from
   all harmonic at 0 to as analyzed at 1, by `scale_noise()` of `Voice`: the
-  noise slider of the page. Less noise also costs fewer bits, and none at
+  noise slider of the page. `set_hiss(dB)` sets `hiss` of the `Synth` for
+  all synthesis and decoding from then on. Less noise also costs fewer bits, and none at
   all saves the 70 to 95 bits per second of the mix for the envelope, again
   without a feature of the format: the decoder gets an all harmonic mix.
   Analyzed again, the synthesis at the full noise has about the harmonic

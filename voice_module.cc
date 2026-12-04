@@ -103,6 +103,11 @@ float *mix() { return voice.mix; }
 __attribute__((visibility("default")))
 float *envelope() { return voice.envelope; }
 
+/* the level of the hiss above the band of the envelope in dB against its top for all synthesis from now on, none at -100
+   and below, 0 as it starts */
+__attribute__((visibility("default")))
+void set_hiss(float dB) { synth.hiss = dB; }
+
 /* synthesize from the envelope and pitch of the latest analysis, with all voiced frames at monotone Hz, or as analyzed when monotone is zero,
    returns the number of samples in synthesis() */
 /* the mix of the latest analysis with its noise scaled by noise, kept in kept_mix, and as it was again */
