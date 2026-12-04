@@ -29,6 +29,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <h1>VOICE Analyzer</h1>
 <p>
 <button id="listen">listen</button>
+<button id="stop" disabled>stop listening</button>
 <button id="record" disabled>record</button>
 <canvas id="meter" title="the peak level of the microphone, from -60 to 0 dB of full scale"></canvas>
 <label>open audio <input type="file" id="file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a,.webm"></label>
@@ -604,10 +605,19 @@ for (const name of ["spec", "mix", "pitch", "level"]) {
 	});
 }
 
-function audio_context() {
-	if (!context)
+/* the context of the output, a new one when asked for or when there is none or it was closed, as in ROBUSTO:
+ * iOS breaks the audio when the page goes to the background, even when the context then claims to be running.
+ * iOS only lets a context start from a user gesture, and may never settle its resume, so that isn't waited for */
+function audio_context(fresh) {
+	if (fresh || !context || context.state == "closed") {
+		if (context)
+			context.close().catch(() => {});
 		context = new AudioContext();
-	return context.resume().then(() => context);
+		/* the processor is registered with the context it was added to */
+		tap_module = null;
+	}
+	context.resume().catch(() => {});
+	return context;
 }
 
 /* from 500 to 4000 bits per second, in steps of a tenth of an octave */
@@ -650,7 +660,8 @@ async function play(which) {
 	if (!result)
 		return;
 	const samples = which == "synthesis" ? synthesis() : result.samples;
-	const ctx = await audio_context();
+	/* a new context while not listening, which keeps its own */
+	const ctx = audio_context(!listening);
 	const buffer = ctx.createBuffer(1, samples.length, rate);
 	buffer.copyToChannel(samples, 0);
 	const source = ctx.createBufferSource();
@@ -723,7 +734,7 @@ $("file").addEventListener("change", async event => {
 		status("decoding " + file.name + " ..");
 		const data = await file.arrayBuffer();
 		/* a WAV file at the rate of a module stays at its rate, everything else decodes at the rate of the output */
-		const ctx = await audio_context();
+		const ctx = audio_context();
 		const use = module_rate(wav_rate(data) || ctx.sampleRate);
 		const buffer = await new OfflineAudioContext(1, 1, use).decodeAudioData(data);
 		await load(use);
@@ -775,8 +786,8 @@ $("example").addEventListener("change", async event => {
 	event.target.value = "";
 });
 
-/* the microphone while listening: its stream, the source, the tap, the peak since the meter last drew
- * and the last chunks, which start a recording, so the first sound isn't cut off when record is pressed late */
+/* the microphone while listening: its stream, the source, the tap, its rate in Hz, the peak since the meter last drew,
+ * when it last heard a chunk, and the last chunks, which start a recording, so the first sound isn't cut off */
 let listening, tap_module;
 const preroll = 3;
 
@@ -813,13 +824,20 @@ const tap_code = `class Tap extends AudioWorkletProcessor {
 }
 registerProcessor("tap", Tap);`;
 
+const listening_status = () => status("listening at " + listening.rate + " Hz: hold record or the space bar to record");
+
+/* always starts over with a new microphone and context, also when already listening */
 async function start_listening() {
 	$("listen").disabled = true;
 	stop_playing();
+	/* on iOS, a microphone asked for while the old one is still there doesn't work after the background */
+	await stop_listening();
 	try {
 		status("starting microphone ..");
+		/* the microphone before the context: Safari reconfigures the audio hardware when the microphone starts,
+		 * which stalls a context that already runs and loses its samples for a while */
 		const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false });
-		const ctx = await audio_context();
+		const ctx = audio_context(true);
 		/* the processor can only be registered once */
 		if (!tap_module) {
 			const url = URL.createObjectURL(new Blob([tap_code], { type: "application/javascript" }));
@@ -829,14 +847,31 @@ async function start_listening() {
 		await tap_module;
 		const tap = new AudioWorkletNode(ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 0 });
 		const source = ctx.createMediaStreamSource(stream);
-		listening = { stream, source, tap, rate: ctx.sampleRate, recent: [], peak: 0 };
+		listening = { stream, source, tap, rate: ctx.sampleRate, recent: [], peak: 0, heard: performance.now(), silent: false };
 		tap.port.onmessage = event => heard(event.data);
-		for (const track of stream.getTracks())
-			track.addEventListener("ended", stop_listening);
+		/* iOS ends the microphone when the page goes to the background */
+		for (const track of stream.getAudioTracks())
+			track.addEventListener("ended", () => {
+				if (listening && listening.stream == stream)
+					stop_listening().then(() => status("microphone ended, listen again", true));
+			});
+		/* iOS can leave the microphone silent after the background, without any event */
+		const watchdog = setInterval(() => {
+			if (!listening || listening.stream != stream)
+				return clearInterval(watchdog);
+			const track = stream.getAudioTracks()[0];
+			if (performance.now() - listening.heard > 1000) {
+				listening.silent = true;
+				status("no audio from the microphone, context " + ctx.state + ", track " + track.readyState + (track.muted ? ", muted" : "") + ": listen again", true);
+			} else if (listening.silent) {
+				listening.silent = false;
+				listening_status();
+			}
+		}, 500);
 		source.connect(tap);
-		$("listen").textContent = "stop listening";
+		$("stop").disabled = false;
 		$("record").disabled = false;
-		status("listening: hold record or the space bar to record");
+		listening_status();
 		requestAnimationFrame(meter);
 	} catch (error) {
 		status("couldn't listen: " + error.message, true);
@@ -855,19 +890,28 @@ async function stop_listening() {
 	tap.port.onmessage = null;
 	for (const track of stream.getTracks())
 		track.stop();
-	$("listen").textContent = "listen";
+	$("stop").disabled = true;
 	$("record").disabled = true;
-	if (!result)
-		status("ready: listen to record your voice or open an audio file");
 }
 
-$("listen").addEventListener("click", () => listening ? stop_listening() : start_listening());
+$("listen").addEventListener("click", start_listening);
+$("stop").addEventListener("click", () => stop_listening().then(() => status("stopped listening")));
+/* let go of the microphone and the context when the page goes away, so it starts over when it comes back */
+window.addEventListener("pagehide", () => {
+	if (listening)
+		status("stopped listening when the page was left");
+	stop_listening();
+	stop_playing();
+	if (context)
+		context.close().catch(() => {});
+});
 
 /* a chunk of the microphone, or the rest of the last one when it was asked to flush */
 function heard(data) {
 	if (!listening)
 		return;
 	const chunk = data.tail || data;
+	listening.heard = performance.now();
 	let peak = 0;
 	for (let i = 0; i < chunk.length; ++i)
 		peak = Math.max(peak, Math.abs(chunk[i]));
@@ -883,7 +927,7 @@ function heard(data) {
 	recording.chunks.push(chunk);
 	recording.length += chunk.length;
 	/* the status only when the tenth of a second changes */
-	const shown = (recording.length / listening.rate).toFixed(1);
+	const shown = (recording.length / recording.rate).toFixed(1);
 	if (shown != recording.shown)
 		status("recording " + (recording.shown = shown) + " s");
 	if (data.tail && recording.done)
@@ -928,7 +972,7 @@ function start_recording() {
 	const chunks = listening.recent;
 	listening.recent = [];
 	recording = { chunks, length: chunks.reduce((sum, chunk) => sum + chunk.length, 0), shown: "",
-		limit: listening.rate * wasm.audio_max() / rate };
+		rate: listening.rate, limit: listening.rate * wasm.audio_max() / rate };
 	$("record").classList.add("held");
 	status("recording " + (recording.length / listening.rate).toFixed(1) + " s");
 }
@@ -949,15 +993,15 @@ async function finish_recording() {
 		setTimeout(done, 500);
 		listening.tap.port.postMessage("flush");
 	});
-	const { chunks, length } = recording;
+	const { chunks, length, rate: heard_rate } = recording;
 	recording = null;
 	if (!length) {
 		status("nothing recorded", true);
 		return;
 	}
 	/* the microphone at the rate of the output, which is that of a module, or resampled to the last */
-	await load(context.sampleRate);
-	const buffer = context.createBuffer(1, length, context.sampleRate);
+	await load(heard_rate);
+	const buffer = new AudioBuffer({ numberOfChannels: 1, length, sampleRate: heard_rate });
 	let pos = 0;
 	for (const chunk of chunks) {
 		buffer.copyToChannel(chunk, 0, pos);

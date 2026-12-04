@@ -61,7 +61,8 @@ README.md for usage and how it works.
   when the monotone, the noise or the bitrate changes. It saves the coded bytes as a
   `.voice` file, and opens one, or one of `examples/`, by decoding it in the
   module and analyzing the synthesis of what it decoded in place of an
-  original.
+  original. As in ROBUSTO, listen always starts over, with the microphone
+  first and then a new audio context, and leaving the page lets go of both.
 - `examples/`: two recordings of the author, as Rick and as a robot, at
   16000 Hz, coded at 1200 bits per second by `encode(1200, 0)` of
   `voice_16000.wasm`, as the page saves them. The page offers them, opens
