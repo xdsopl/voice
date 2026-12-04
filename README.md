@@ -21,11 +21,11 @@ make
 
 If libc++ is not installed, build with `make CXX="g++ -march=native"`.
 
-`make wasm` builds the modules `voice_16000.wasm`, `voice_44100.wasm` and `voice_48000.wasm` with clang for `wasm32`, and `make webserver` serves the page on http://127.0.0.1:8080/index.html.
+`make wasm` builds the modules `voice_44100.wasm` and `voice_48000.wasm` with clang for `wasm32`, and `make webserver` serves the page on http://127.0.0.1:8080/index.html.
 
 ### Native analysis
 
-The native program analyzes a WAV file at 8000, 16000, 44100 or 48000 Hz and prints a line every 10 ms: the time, the pitch in Hz (zero when unvoiced), the voicing, the energy in dB of a full scale sine and the number of harmonics:
+The native program analyzes a WAV file at 44100 or 48000 Hz and prints a line every 10 ms: the time, the pitch in Hz (zero when unvoiced), the voicing, the energy in dB of a full scale sine and the number of harmonics:
 
 ```
 ./analyze voice.wav
@@ -37,7 +37,7 @@ With a second file name, it also writes the synthesis from the analysis as a 32 
 ./analyze voice.wav robot.wav 140
 ```
 
-And with a bitrate after the pitch, the synthesis from the voice coded with at most that many bits per second, at 16000 Hz or more, here as analyzed at 1200 bits per second:
+And with a bitrate after the pitch, the synthesis from the voice coded with at most that many bits per second, here as analyzed at 1200 bits per second:
 
 ```
 ./analyze voice.wav coded.wav 0 1200
@@ -55,7 +55,7 @@ Convert other files with sox or ffmpeg, for example:
 sox input.ogg -c 1 -r 48000 -b 16 voice.wav
 ```
 
-`make check` runs `check.mjs` with Node.js at 16000, 44100 and 48000 Hz: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz, coded with 1000 bits per second and both, and checks that it gives the same voicing and energy, and the same pitch or the monotone, and that decoding the coded bytes alone synthesizes the same, and that the examples still decode. Then `check_version.mjs` checks the version of the page.
+`make check` runs `check.mjs` with Node.js at 44100 and 48000 Hz: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz, coded with 1000 bits per second and both, and checks that it gives the same voicing and energy, and the same pitch or the monotone, and that decoding the coded bytes alone synthesizes the same, and that the examples still decode. Then `check_version.mjs` checks the version of the page.
 
 ### How it works
 
@@ -68,11 +68,11 @@ sox input.ogg -c 1 -r 48000 -b 16 voice.wav
 * The synthesis uses only the pitch, the envelope and the mix. It sums the harmonics of voiced frames with a fixed random phase each, their amplitudes from the envelope and their share of the mix, with the pitch and the amplitudes linear from one frame to the next, and fades them in and out next to unvoiced frames. Noise with the envelope, 40 ms of it overlap added with a sine window, makes the rest: all of unvoiced frames, and what the mix leaves of voiced ones.
 * For a monotone, the harmonics at the new pitch take their amplitudes from the same envelope, so the vowels stay where they were while the pitch doesn't move.
 * The codec codes the whole recording at once: the voicing as runs, the pitch in quarters of a semitone as changes, the mix of the voiced frames in steps of a half, about 70 to 90 bits per second, and the envelope, as an image of 32 bands by the frames, with the CDF 9/7 wavelet over time and over frequency, its coefficients in bit planes from coarse to fine as in [xdsopl/dwt](https://github.com/xdsopl/dwt), all of it through a binary arithmetic coder with adaptive contexts, as in its arithmetic branches. Cutting the bit planes anywhere sets the bitrate, and the decoder gets as much of the envelope as there is.
-* The format of the coded voice is frozen. It has no header, as the container it goes into knows it, and decodes at 16000, 44100 and 48000 Hz alike.
+* The format of the coded voice is frozen. It has no header, as the container it goes into knows it, and decodes at 44100 and 48000 Hz alike.
 
 ### The page
 
-Listen to the microphone, with a meter of its peak level, and record while record or the space bar is held, cutting 20 ms after the press and before the release against their noise, with the delay of the sound to the page set where the browser doesn't know it, until stop listening, or open an audio file, up to 60 seconds, analyzed at 16000, 44100 or 48000 Hz without resampling: a WAV file at its own rate, anything else and the microphone at the rate of the output, either resampled to 48000 Hz when that is another rate.
+Listen to the microphone, with a meter of its peak level, and record while record or the space bar is held, cutting 20 ms after the press and before the release against their noise, with the delay of the sound to the page set where the browser doesn't know it, until stop listening, or open an audio file, up to 60 seconds, analyzed at 44100 or 48000 Hz without resampling: a WAV file at its own rate, anything else and the microphone at the rate of the output, either resampled to 48000 Hz when that is another rate.
 A coded voice decodes at any of them.
 The views show the spectrogram with the harmonics, the mix of harmonics and noise in each band of voiced frames, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.

@@ -34,13 +34,13 @@ README.md for usage and how it works.
   and reader with the binary arithmetic coder over them, its adaptive
   contexts and its Elias gamma codes of integers, ported from
   [xdsopl/dwt](https://github.com/xdsopl/dwt) and its arithmetic branches.
-- `analyze.cc`: the native program, which reads a WAV file at 8000, 16000,
-  44100 or 48000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
+- `analyze.cc`: the native program, which reads a WAV file at 44100 or
+  48000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
   Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics.
   Given an output file and optionally a monotone in Hz, it also writes the
   synthesis as a 32 bit float WAV, and given a bitrate after the monotone,
-  the synthesis from the voice coded into that many bits per second, at
-  16000 Hz or more, coded at the monotone when there is one. A noise after
+  the synthesis from the voice coded into that many bits per second, coded
+  at the monotone when there is one. A noise after
   the bitrate, from 0 to 1, scales the noise of voiced frames for the
   synthesis and the encoder alike, by `scale_noise()`.
 - `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice`, a
@@ -68,9 +68,9 @@ README.md for usage and how it works.
   module and analyzing the synthesis of what it decoded in place of an
   original. As in ROBUSTO, listen always starts over, with the microphone
   first and then a new audio context, and leaving the page lets go of both.
-- `examples/`: two recordings of the author, as Rick and as a robot, at
-  16000 Hz, coded at 1200 bits per second by `encode(1200, 0)` of
-  `voice_16000.wasm`, as the page saves them. The page offers them, opens
+- `examples/`: two recordings of the author, as Rick and as a robot, coded
+  at 1200 bits per second by `encode(1200, 0)` of the module at 16000 Hz
+  the page had then, as the page saves them. The page offers them, opens
   with the first, and
   `check.mjs` decodes them with each module. They were coded once and stay as
   they are: as the format is frozen, they must decode however the analysis
@@ -78,7 +78,7 @@ README.md for usage and how it works.
   recordings.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
-- `voice_16000.wasm`, `voice_44100.wasm`, `voice_48000.wasm`: the modules as GitHub Pages
+- `voice_44100.wasm`, `voice_48000.wasm`: the modules as GitHub Pages
   serves them, one for each rate the page analyzes at.
 - `version.js`, `blake2s.js`, `version.mjs`, `check_version.mjs`: the
   version of the page and its check, as in ROBUSTO (see "Building and
@@ -101,8 +101,8 @@ make check
 `clang++ -stdlib=libc++ -march=native`. If libc++ is not installed, build with
 `make CXX="g++ -march=native"`. Run `make clean` to remove the native binary.
 
-`make check` runs `check.mjs` with each module, `node check.mjs 16000`,
-`node check.mjs 44100` and `node check.mjs 48000`: it synthesizes three seconds of a voice of known
+`make check` runs `check.mjs` with each module, `node check.mjs 44100`
+and `node check.mjs 48000`: it synthesizes three seconds of a voice of known
 pitch, a sum of harmonics with a formant, gliding from 80 to 320 Hz, then a
 pause of noise with 60 Hz hum, then a steady 150 Hz, and analyzes it with the
 module. It skips the frames near the edges of the voiced stretches and fails
@@ -195,26 +195,21 @@ so code must:
   so the pitch tracker can look at all frames before it decides any of them.
   Keep it that way: the whole recording is what later coding is meant to
   exploit.
-- The page analyzes at 16000 Hz, the rate of wide band speech, or at 44100
-  or 48000 Hz, the rates of most recordings and audio devices, so they need
-  no resampling: a module for each, built from
+- The page analyzes at 44100 or 48000 Hz, the rates of most recordings and
+  audio devices, so they need no resampling: a module for each, built from
   the same source with `-DRATE=`, loaded the first time it is needed. A WAV
   file at one of them stays at its rate, other files decode at the rate of
   the output, and the microphone records at it, either resampled to 48000 Hz
   when the rate is another. `Voice` takes the rate as a template parameter,
-  and the native program also supports 8000 Hz, as narrow band codecs use,
-  which the page leaves out: its bands would end at 4 kHz, so a voice coded
-  at 8000 Hz would decode with the wrong bands at the other rates. A rate must be a multiple of 100 Hz. Window lengths follow from the rate,
+  and only these two: 16000 Hz, the rate of wide band speech, went to make
+  way for a shorter hop, and 8000 Hz had its bands end at 4 kHz, so a voice
+  coded there decoded with the wrong bands at the other rates. Window lengths follow from the rate,
   and FFT lengths are the next of only the factors 2, 3, 5 and 7, which the
-  mixed radix FFT of `dsp` handles: 40 ms is a whole number of samples at all
-  these rates, 3528 = 2^3 3^2 7^2 at 44100 Hz and 3840 = 2^8 3 5 at 48000 Hz
+  mixed radix FFT of `dsp` handles: 40 ms is a whole number of samples at
+  both rates, 3528 = 2^3 3^2 7^2 at 44100 Hz and 3840 = 2^8 3 5 at 48000 Hz
   twice over. The harmonics, the envelope and the mix go up to `band_max`, 8
-  kHz, the band of a wide band speech codec, or half the rate below 16000 Hz,
-  and the synthesis has nothing above it. Analyzed at 44100 or 48000 Hz,
-  recordings resampled from 16000 Hz keep their pitch within about 0.1 to 0.5
-  cents in the median, and all but 0 to 4 frames their voicing, and the
-  synthesis below 7 kHz differs from the one at 16000 Hz by less than 0.1 dB
-  per kHz. The codec codes the number of frames, not of samples, so a voice
+  kHz, the band of a wide band speech codec, and the synthesis has nothing
+  above it. The codec codes the number of frames, not of samples, so a voice
   coded at one rate decodes at any other.
 - The pitch search covers 50 to 500 Hz. The normalized cross correlation
   compares 25 ms with the same 25 ms up to 20 ms later, via FFTs of at least
@@ -225,7 +220,7 @@ so code must:
   an eighth order Butterworth high pass. Mains hum, 50 or 60 Hz without many
   harmonics, otherwise correlates like a voice: a fourth order filter still
   voiced the pause with hum in `check.mjs`. The harmonics above 100 Hz still
-  show the period of voices down to 50 Hz. Above 16000 Hz, it also loses
+  show the period of voices down to 50 Hz. It also loses
   what is above `band_max`, by an eighth order Butterworth low pass: with
   noise above 8 kHz about 21 dB below the speech, as hiss or fricatives of a
   recording at 48000 Hz, the pitch search lost 4 to 16% of the voiced frames,
@@ -250,10 +245,8 @@ so code must:
   set by hand on a few voices. When tuning them, check low and high voices and
   noise, not only the clip that showed the problem.
 - The spectrum takes 40 ms with a Hann window, zero padded to 80 ms, so its
-  bins are 12.5 Hz at every rate, 640 of them at 16000 Hz and 1920 at 48000
-  Hz. At 16000 Hz, against the 15.6 Hz of the 1024 point FFT before, the
-  pitch and voicing stayed as they were and the synthesis moved by at most
-  0.1 dB. Energies and amplitudes are in dB of a full
+  bins are 12.5 Hz at both rates, 1764 of them at 44100 Hz and 1920 at 48000
+  Hz. Energies and amplitudes are in dB of a full
   scale sine: the energy from the mean square of the windowed frame, the
   spectrogram from the power of each bin against the peak bin of such a sine,
   and each harmonic from the summed power of the bins within half the pitch
@@ -290,9 +283,8 @@ so code must:
 - The codec codes the whole recording at once, into at most as many bytes as
   the bitrate allows over its length. It codes the number of frames, not of
   samples: frames are 10 ms, the bands and the mix bands end at 8 kHz and the
-  pitch is in Hz at 16000, 44100 and 48000 Hz alike, so a voice coded at one
-  of them decodes to the same voice at the others, but not at 8000 Hz, whose
-  bands end at 4 kHz. The decoder makes the voice as
+  pitch is in Hz at 44100 and 48000 Hz alike, so a voice coded at one
+  of them decodes to the same voice at the other. The decoder makes the voice as
   long as its last frame reaches, up to 10 ms longer than the recording. The voicing goes as alternating runs
   of unvoiced and voiced frames, the pitch of each voiced run in quarters of
   a semitone, its first against the last of the run before, then its
@@ -363,9 +355,7 @@ so code must:
   above 400 quarters or more than 28 planes, and keeps the envelope within
   -300 to 100 dB, which the encoder clamps it to. Real voices stay within
   about -230 to -10 dB, digital silence at the bottom, so this changed no
-  byte they coded to. As the format has its bands up to 8 kHz, the codec
-  needs at least 16000 Hz, and the native program refuses a bitrate at 8000
-  Hz.
+  byte they coded to.
 - Before the mix, at 1200 bits per second, the spectra of the synthesis
   from the decoded voice were about 0.6 to 0.8 dB further from the original
   than those of the synthesis as analyzed, measured as for the envelope, at

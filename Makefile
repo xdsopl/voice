@@ -17,15 +17,14 @@ analyze: analyze.cc voice.hh synth.hh codec.hh cdf97.hh bits.hh
 
 .PHONY: wasm
 
-wasm: voice_16000.wasm voice_44100.wasm voice_48000.wasm
+wasm: voice_44100.wasm voice_48000.wasm
 
 voice_%.wasm: voice_module.cc voice.hh synth.hh codec.hh cdf97.hh bits.hh $(QUIRKS)
 	$(WASMCXX) $(WASMFLAGS) $(WASMLDFLAGS) -DRATE=$* -o $@ $<
 
 .PHONY: check
 
-check: analyze voice_16000.wasm voice_44100.wasm voice_48000.wasm
-	node check.mjs 16000
+check: analyze voice_44100.wasm voice_48000.wasm
 	node check.mjs 44100
 	node check.mjs 48000
 	node check_version.mjs

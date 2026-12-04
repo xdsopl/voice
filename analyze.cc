@@ -50,12 +50,7 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, i
 	std::cerr << "frames: " << frames << ", voiced: " << voiced << std::endl;
 	// the noise of the voiced frames scaled, for the synthesis and the encoder alike
 	voice->scale_noise(noise);
-	if constexpr (voice_type::band_max < 8000) {
-		if (bitrate > 0) {
-			std::cerr << "coding needs a rate of at least 16000 Hz" << std::endl;
-			return 1;
-		}
-	} else if (output_name && bitrate > 0) {
+	if (output_name && bitrate > 0) {
 		// the synthesis from what a decoder gets from bitrate bits per second, at most, coded at the monotone if given,
 		// which leaves the bits of the pitch to the envelope
 		if (monotone > 0)
@@ -108,15 +103,11 @@ int main(int argc, char **argv)
 	typedef float value;
 	typedef DSP::Complex<value> cmplx;
 	switch (input_file.rate()) {
-	case 8000:
-		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone, bitrate, noise);
-	case 16000:
-		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone, bitrate, noise);
 	case 44100:
 		return analyze<value, cmplx, 44100>(&input_file, output_name, monotone, bitrate, noise);
 	case 48000:
 		return analyze<value, cmplx, 48000>(&input_file, output_name, monotone, bitrate, noise);
 	}
-	std::cerr << "Unsupported sample rate " << input_file.rate() << ", only 8000, 16000, 44100 and 48000 Hz." << std::endl;
+	std::cerr << "Unsupported sample rate " << input_file.rate() << ", only 44100 and 48000 Hz." << std::endl;
 	return 1;
 }

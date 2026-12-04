@@ -19,7 +19,7 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 template <typename value, typename cmplx, int rate>
 struct Voice
 {
-	static_assert(rate % 100 == 0, "rate must be a multiple of 100 Hz");
+	static_assert(rate == 44100 || rate == 48000, "only 44100 and 48000 Hz");
 	// the next length of at least n of only the factors 2, 3, 5 and 7, which the mixed radix FFT handles well
 	static constexpr int fft_length(int n)
 	{
@@ -44,12 +44,12 @@ struct Voice
 	static const int corr_len = rate / 40;
 	static const int corr_fft = fft_length(corr_len + lag_max + 2);
 	// the spectrum of 40 ms, long enough to resolve the harmonics of most voices, zero padded to 80 ms:
-	// bins of 12.5 Hz at every rate, and only the factors 2, 3, 5 and 7 at 44100 and 48000 Hz
+	// bins of 12.5 Hz, and only the factors 2, 3, 5 and 7
 	static const int spec_len = rate / 25;
 	static const int spec_fft = 2 * spec_len;
 	static const int bins = spec_fft / 2;
 	// the harmonics, the envelope and the mix go up to this many Hz, the band of a wide band speech codec
-	static const int band_max = std::min(8000, rate / 2);
+	static const int band_max = 8000;
 	static const int harm_max = band_max / f0_min;
 	static const int cand_max = 8;
 	// the smooth envelope of each frame: its density in bands of equal width on the mel scale, from 0 Hz to band_max
@@ -225,11 +225,9 @@ struct Voice
 		for (int i = 0; i < length; ++i)
 			filtered[i] = hp(audio[i]);
 		// and without what is above band_max, where hiss and fricatives only lower the correlation
-		if (band_max < rate / 2) {
-			lp.lowpass(band_max, rate);
-			for (int i = 0; i < length; ++i)
-				filtered[i] = lp(filtered[i]);
-		}
+		lp.lowpass(band_max, rate);
+		for (int i = 0; i < length; ++i)
+			filtered[i] = lp(filtered[i]);
 	}
 	// the normalized cross correlation of the frame, and its best peaks as candidates
 	void candidates(int t)

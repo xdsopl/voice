@@ -25,8 +25,8 @@ struct Codec
 	// up to the step of f0_max, 497.6 Hz, where the tracker stops
 	static const int pitch_steps = 48, pitch_max = 159;
 	static_assert(voice_type::f0_min == 50 && voice_type::f0_max == 500, "the format has the pitch from 50 to 500 Hz");
-	// the format has the bands and the mix up to 8 kHz, and so only the rates with all of them
-	static_assert(voice_type::band_max == 8000, "the format needs a rate of at least 16000 Hz");
+	// the format has the bands and the mix up to 8 kHz
+	static_assert(voice_type::band_max == 8000, "the format has its bands up to 8 kHz");
 	// the envelope in dB, which the encoder clamps to and the decoder refuses to leave
 	static constexpr value envelope_min = -300, envelope_max = 100;
 	// at most this many quarters of a dB as the step of the envelope
