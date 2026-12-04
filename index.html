@@ -19,6 +19,9 @@ canvas { display: block; width: 100%; margin: 0.25em 0; touch-action: none; }
 #cut-press, #cut-release { width: 4em; }
 fieldset { border: 1px solid gray; margin: 0.75em 0; }
 fieldset label { white-space: nowrap; margin-right: 0.5em; }
+fieldset > * { vertical-align: middle; }
+.groups { display: flex; flex-wrap: wrap; gap: 0.5em 0.75em; margin: 0.75em 0; }
+.groups fieldset { flex: 0 1 auto; margin: 0; }
 #readout { font-family: monospace; white-space: pre-wrap; min-height: 1.2em; }
 .legend { font-size: 0.8em; color: silver; }
 .legend b { font-weight: normal; }
@@ -28,23 +31,27 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 </head>
 <body>
 <h1>VOICE Analyzer</h1>
-<p>
+<div class="groups">
+<fieldset>
+<legend>microphone</legend>
 <button id="listen">listen</button>
 <button id="stop" disabled>stop listening</button>
-<button id="record" disabled>record</button>
 <canvas id="meter" title="the peak level of the microphone, from -60 to 0 dB of full scale"></canvas>
-<label title="against the noise of pressing and letting go">cut <input type="number" id="cut-press" min="0" max="1000" step="10" value="50"> ms after press,
-<input type="number" id="cut-release" min="0" max="1000" step="10" value="100"> ms before release</label>
-<label>open audio <input type="file" id="file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a,.webm"></label>
-<label>open coded <input type="file" id="coded-file" accept=".voice"></label>
-<label style="white-space: nowrap">example <select id="example"><option value="">none</option><option value="examples/rick_1200.voice">rick, 1200 bit/s</option><option value="examples/roboto_1200.voice">robot, 1200 bit/s</option></select></label>
-</p>
-<p>
+<button id="record" disabled title="or hold the space bar">hold to record</button>
+<label title="against the noise of pressing">cut <input type="number" id="cut-press" min="0" max="1000" step="10" value="50"> ms after press</label>
+<label title="against the noise of letting go"><input type="number" id="cut-release" min="0" max="1000" step="10" value="100"> ms before release</label>
+</fieldset>
+<fieldset>
+<legend>open</legend>
+<label>audio <input type="file" id="file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a,.webm"></label>
+<label>coded <input type="file" id="coded-file" accept=".voice"></label>
+<label>example <select id="example"><option value="">none</option><option value="examples/rick_1200.voice">rick, 1200 bit/s</option><option value="examples/roboto_1200.voice">robot, 1200 bit/s</option></select></label>
+</fieldset>
+<fieldset>
+<legend>original</legend>
 <button id="play" disabled>play original</button>
 <button id="save" disabled>save WAV</button>
-<span class="legend">click a view to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom, double click to see all</span>
-</p>
-<p id="status">loading ..</p>
+</fieldset>
 <fieldset>
 <legend>synthesis from the analysis</legend>
 <button id="play-synthesis" disabled>play synthesis</button>
@@ -52,10 +59,15 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <label><input type="checkbox" id="monotone"> monotone</label>
 <label>at <input type="range" id="monotone-pitch" min="50" max="400" value="140"> <span id="monotone-value"></span></label>
 <label>noise <input type="range" id="noise" min="0" max="100" value="100" title="the noise of voiced frames, from all harmonic to as analyzed, coded in fewer bits when less"> <span id="noise-value"></span></label>
-<label><input type="checkbox" id="coded"> coded</label>
+</fieldset>
+<fieldset>
+<legend>coded</legend>
+<label><input type="checkbox" id="coded"> synthesize coded</label>
 <label>with <input type="range" id="bitrate" min="0" max="30" value="13"> <span id="bitrate-value"></span></label>
 <button id="save-coded" disabled>save coded</button>
 </fieldset>
+</div>
+<p id="status">loading ..</p>
 <fieldset>
 <legend>views</legend>
 <label>up to <select id="fmax"><option value="2000">2 kHz</option><option value="4000" selected>4 kHz</option><option value="8000">8 kHz</option><option value="0">all</option></select></label>
@@ -63,6 +75,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <label><input type="checkbox" id="show-harmonics" checked> harmonics</label>
 <label><input type="checkbox" id="show-pitch" checked> pitch</label>
 <label><input type="checkbox" id="show-candidates" checked> candidates</label>
+<span class="legend">click a view to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom, double click to see all</span>
 </fieldset>
 <div id="views">
 <p class="legend">spectrogram, with the harmonics of voiced frames, brighter for louder ones</p>
