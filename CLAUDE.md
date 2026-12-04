@@ -74,8 +74,8 @@ README.md for usage and how it works.
   10 ms to 3.33 ms, decoded, each frame between two linear in the envelope,
   the mix and the logarithm of the pitch and voiced as the nearer, and coded
   again at 1200 bits per second by a program that isn't kept, 5382 and 1563
-  frames, and so again from the same frames of 10 ms when the mix went into
-  the planes of the envelope. The page offers them, opens with the first, and
+  frames, and so again from the same frames of 10 ms when the mix and then
+  the pitch went into the planes of the envelope. The page offers them, opens with the first, and
   `check.mjs` decodes them with each module and checks their frames. They
   stay as they are: as the format is frozen, they must decode however the analysis
   or the encoder changes. Don't recode them, and don't commit the
@@ -301,9 +301,32 @@ so code must:
   pitch is in Hz at 44100 and 48000 Hz alike, so a voice coded at one
   of them decodes to the same voice at the other. The decoder makes the voice as
   long as its last frame reaches, up to a frame longer than the recording. The voicing goes as alternating runs
-  of unvoiced and voiced frames, the pitch of each voiced run in quarters of
-  a semitone, its first against the last of the run before, then its
-  changes: about 160 to 210 bits per second of speech. Eighths of a semitone
+  of unvoiced and voiced frames, exactly. The pitch went, with frames of 10
+  ms, in quarters of a semitone, the first of each voiced run against the
+  last of the run before, then its changes, exactly: about 160 to 210 bits
+  per second of speech, and with frames of 3.33 ms about 430 on a short male
+  voice, so it no longer decoded below about 580 bits per second, and at 600
+  the envelope was too coarse to tell "two" from "true". Now the pitch is an
+  image of one band over all frames, in quarters of a semitone above 50 Hz
+  minus their mean, eight steps to the quarter, a 32nd of a semitone, about
+  3 cents, counting as a dB of the envelope, through the same wavelet and
+  into the same bit planes, before the mix and the envelope in each plane.
+  The unvoiced frames get the pitch on a line from the voiced frame before
+  to the one after, which the decoder ignores: with only the voiced frames
+  one after the other, the jump from one voiced run to the next rang, and the
+  synthetic voice of `check.mjs` came out 42 of 562 voiced frames off by more
+  than 50 cents at 1000 bits per second, now none. On the short male voice,
+  the decoded pitch is off by about 40 cents RMS at 600 bits per second, 28
+  at 800, 18 at 1200 and 10 at 2000, and the voice decodes from 300 bits per
+  second. Its spectra, measured as for the envelope, against the exact pitch
+  of before, got from 10.9 to 7.4 dB from the original at 600 bits per
+  second, 7.1 to 6.9 at 800, 6.3 to 5.9 at 1000, and stayed within about a
+  tenth at 1200 and 2000. Two steps to the quarter, a dB for an eighth of a
+  semitone, did up to 1.3 dB better at 400 to 800 bits per second, but left
+  the pitch 80 cents off at 800 and 28 at 2000; 16 steps did up to 1 dB worse
+  at 400 to 800 for 18 cents at 800. Without noise, all of these differed
+  by about as much. What follows on the pitch was measured with the exact
+  pitch of frames of 10 ms. Eighths of a semitone
   took 40 to 60 bits per second more, while the pitch of the synthesis
   analyzed again moved only about a cent more in the median with quarters,
   less than the synthesis itself moves it, so the envelope gets those bits.
@@ -357,22 +380,23 @@ so code must:
   went from 10 ms to 3.33 ms, so a voice coded before decodes three times as
   fast. Coded every frame, the voicing, the pitch and the mix took about 760
   instead of 470 bits per second of a short male voice before the envelope got any,
-  and at 800 bits per second, the coded synthesis fell apart. The mix then
-  went into the bit planes of the envelope, which took that down to about 580
-  bits per second, the same as without the mix. It has no header, magic or
+  and at 800 bits per second, the coded synthesis fell apart. The mix and
+  then the pitch went into the bit planes of the envelope, and the voice now
+  decodes from about 300 bits per second. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
-  voicing runs with the pitch, the mean of the mix when a frame is voiced,
-  the mean of the envelope, and then the images of both, the mix first, in
-  the same bit planes. Don't change what
+  voicing runs, the means of the pitch and of the mix when a frame is voiced,
+  the mean of the envelope, and then the images of all three, the pitch
+  first and the envelope last, in the same bit planes. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
   adapt, the Elias gamma codes, the wavelet and its levels, the order of the
   subbands and of the coefficients within them, their weights, the dead zone,
-  the steps of the pitch, the scale of the mix, the 32 bands and 8 mix bands up to 8
+  the scales of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
   kHz, and frames of 3.33 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
   bias of what it lacks or the synthesis. The decoder refuses what no encoder
-  writes: a pitch outside 0 to 159 steps, 50 to 497.6 Hz, a mean of the mix
+  writes: a mean of the pitch outside 0 to 159 quarters of a semitone, 50 to
+  497.6 Hz, and keeps the pitch within 50 to 500 Hz, a mean of the mix
   outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB, a step
   above 400 quarters or more than 28 planes, and keeps the envelope within
   -300 to 100 dB, which the encoder clamps it to. Real voices stay within
