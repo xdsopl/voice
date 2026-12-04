@@ -16,6 +16,7 @@ canvas { display: block; width: 100%; margin: 0.25em 0; touch-action: none; }
 #meter { display: inline-block; width: 10em; height: 1em; margin: 0 0.5em; vertical-align: middle; }
 #record { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #record.held { background-color: darkred; color: white; }
+#cut-press, #cut-release { width: 4em; }
 fieldset { border: 1px solid gray; margin: 0.75em 0; }
 fieldset label { white-space: nowrap; margin-right: 0.5em; }
 #readout { font-family: monospace; white-space: pre-wrap; min-height: 1.2em; }
@@ -32,6 +33,8 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <button id="stop" disabled>stop listening</button>
 <button id="record" disabled>record</button>
 <canvas id="meter" title="the peak level of the microphone, from -60 to 0 dB of full scale"></canvas>
+<label title="against the noise of pressing and letting go">cut <input type="number" id="cut-press" min="0" max="1000" step="10" value="50"> ms after press,
+<input type="number" id="cut-release" min="0" max="1000" step="10" value="100"> ms before release</label>
 <label>open audio <input type="file" id="file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a,.webm"></label>
 <label>open coded <input type="file" id="coded-file" accept=".voice"></label>
 <label style="white-space: nowrap">example <select id="example"><option value="">none</option><option value="examples/rick_1200.voice">rick, 1200 bit/s</option><option value="examples/roboto_1200.voice">robot, 1200 bit/s</option></select></label>
@@ -786,13 +789,13 @@ $("example").addEventListener("change", async event => {
 	event.target.value = "";
 });
 
-/* the microphone while listening: its stream, the source, the tap, its rate in Hz, the peak since the meter last drew,
- * when it last heard a chunk, and the last chunks, which start a recording, so the first sound isn't cut off */
+/* the microphone while listening: its stream, the source, the tap, its rate in Hz, its latency in seconds as far as
+ * the browser knows it, the peak since the meter last drew, when it last heard a chunk, the chunks of the last second
+ * or of the whole recording, each with the frame of the context of its first sample, and the frame after the last */
 let listening, tap_module;
-const preroll = 3;
 
 /* the audio comes in blocks of 128 samples: posting each on its own floods the main thread of Safari,
- * so they are gathered into chunks of 2048, with the rest posted when asked to flush */
+ * so they are gathered into chunks of 2048, with the rest posted when asked to flush, each with its first frame */
 const tap_code = `class Tap extends AudioWorkletProcessor {
 	constructor() {
 		super();
@@ -801,19 +804,21 @@ const tap_code = `class Tap extends AudioWorkletProcessor {
 		this.port.onmessage = () => this.flush();
 	}
 	flush() {
-		this.port.postMessage({ tail: this.chunk.slice(0, this.fill) });
+		this.port.postMessage({ frame: this.frame, samples: this.chunk.slice(0, this.fill), tail: true });
 		this.fill = 0;
 	}
 	process(inputs) {
 		const input = inputs[0][0];
 		if (input) {
 			for (let i = 0; i < input.length; ) {
+				if (!this.fill)
+					this.frame = currentFrame + i;
 				const n = Math.min(input.length - i, this.chunk.length - this.fill);
 				this.chunk.set(input.subarray(i, i + n), this.fill);
 				this.fill += n;
 				i += n;
 				if (this.fill == this.chunk.length) {
-					this.port.postMessage(this.chunk, [this.chunk.buffer]);
+					this.port.postMessage({ frame: this.frame, samples: this.chunk }, [this.chunk.buffer]);
 					this.chunk = new Float32Array(2048);
 					this.fill = 0;
 				}
@@ -847,7 +852,8 @@ async function start_listening() {
 		await tap_module;
 		const tap = new AudioWorkletNode(ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 0 });
 		const source = ctx.createMediaStreamSource(stream);
-		listening = { stream, source, tap, rate: ctx.sampleRate, recent: [], peak: 0, heard: performance.now(), silent: false };
+		const latency = stream.getAudioTracks()[0].getSettings().latency || 0;
+		listening = { stream, source, tap, rate: ctx.sampleRate, latency, peak: 0, heard: performance.now(), silent: false, chunks: [], end: 0 };
 		tap.port.onmessage = event => heard(event.data);
 		/* iOS ends the microphone when the page goes to the background */
 		for (const track of stream.getAudioTracks())
@@ -910,31 +916,42 @@ window.addEventListener("pagehide", () => {
 function heard(data) {
 	if (!listening)
 		return;
-	const chunk = data.tail || data;
+	const { frame, samples } = data;
 	listening.heard = performance.now();
 	let peak = 0;
-	for (let i = 0; i < chunk.length; ++i)
-		peak = Math.max(peak, Math.abs(chunk[i]));
+	for (let i = 0; i < samples.length; ++i)
+		peak = Math.max(peak, Math.abs(samples[i]));
 	listening.peak = Math.max(listening.peak, peak);
+	if (!samples.length)
+		return;
+	listening.chunks.push(data);
+	listening.end = frame + samples.length;
 	if (!recording) {
-		if (!data.tail) {
-			listening.recent.push(chunk);
-			if (listening.recent.length > preroll)
-				listening.recent.shift();
-		}
+		/* a second is plenty for the frame of a press to still be there when it comes */
+		while (listening.chunks.length > 1 && listening.end - listening.chunks[1].frame >= listening.rate)
+			listening.chunks.shift();
 		return;
 	}
-	recording.chunks.push(chunk);
-	recording.length += chunk.length;
+	const length = Math.max(Math.min(listening.end, recording.to) - recording.from, 0);
 	/* the status only when the tenth of a second changes */
-	const shown = (recording.length / recording.rate).toFixed(1);
+	const shown = (length / listening.rate).toFixed(1);
 	if (shown != recording.shown)
 		status("recording " + (recording.shown = shown) + " s");
-	if (data.tail && recording.done)
+	if (recording.done && listening.end >= recording.to)
 		recording.done();
-	else if (recording.length >= recording.limit)
+	else if (length >= recording.limit)
 		stop_recording();
 }
+
+/* the frame of the context, in what the tap gets, of the sound at the time of an event, or of now:
+ * what the main thread sees of currentTime moves in steps of a render quantum or more, and the sound
+ * reaches the tap as late as the microphone's latency */
+function event_frame(event) {
+	const ago = event && event.timeStamp ? Math.max(performance.now() - event.timeStamp, 0) : 0;
+	return Math.round((context.currentTime + listening.latency - ago / 1000) * listening.rate);
+}
+/* what is cut after the press and before the release, against their mechanical noise, in frames */
+const cut_frames = id => Math.round(Math.min(Math.max(Number($(id).value) || 0, 0), 1000) / 1000 * listening.rate);
 
 /* the peak level of the microphone in dB of full scale, falling by 20 dB per second, from -60 to 0 dB */
 const meter_state = { dB: -60, time: 0 };
@@ -965,48 +982,54 @@ function meter(time) {
 }
 
 /* records while record or the space bar is held, from the last chunks heard before */
-function start_recording() {
+/* records from a little after record or the space bar was pressed to a little before it was let go, by the frames
+ * of the context: from and to, to as long as it is held */
+function start_recording(event) {
 	if (!listening || listening.stopping || recording)
 		return;
 	stop_playing();
-	const chunks = listening.recent;
-	listening.recent = [];
-	recording = { chunks, length: chunks.reduce((sum, chunk) => sum + chunk.length, 0), shown: "",
-		rate: listening.rate, limit: listening.rate * wasm.audio_max() / rate };
+	recording = { from: event_frame(event) + cut_frames("cut-press"), to: Infinity, shown: "",
+		limit: listening.rate * wasm.audio_max() / rate };
 	$("record").classList.add("held");
-	status("recording " + (recording.length / listening.rate).toFixed(1) + " s");
+	status("recording 0.0 s");
 }
 
-function stop_recording() {
+function stop_recording(event) {
 	if (!recording)
 		return Promise.resolve();
-	if (!recording.stopped)
+	if (!recording.stopped) {
+		recording.to = Math.min(event_frame(event) - cut_frames("cut-release"), recording.from + recording.limit);
 		recording.stopped = finish_recording();
+	}
 	return recording.stopped;
 }
 
 async function finish_recording() {
 	$("record").classList.remove("held");
-	/* the chunks still on their way, and the rest of the last one, before letting go */
+	/* the chunks up to the end, still on their way, or the rest of the last one */
 	await new Promise(done => {
 		recording.done = done;
+		if (listening.end >= recording.to)
+			return done();
 		setTimeout(done, 500);
 		listening.tap.port.postMessage("flush");
 	});
-	const { chunks, length, rate: heard_rate } = recording;
+	const { from } = recording, to = Math.min(recording.to, listening.end), heard_rate = listening.rate;
 	recording = null;
-	if (!length) {
-		status("nothing recorded", true);
+	if (to - from < heard_rate / 10) {
+		status("too short, hold record longer than what is cut after the press and before the release", true);
 		return;
+	}
+	const samples = new Float32Array(to - from);
+	for (const { frame, samples: chunk } of listening.chunks) {
+		const first = Math.max(frame, from), last = Math.min(frame + chunk.length, to);
+		if (first < last)
+			samples.set(chunk.subarray(first - frame, last - frame), first - from);
 	}
 	/* the microphone at the rate of the output, which is that of a module, or resampled to the last */
 	await load(heard_rate);
-	const buffer = new AudioBuffer({ numberOfChannels: 1, length, sampleRate: heard_rate });
-	let pos = 0;
-	for (const chunk of chunks) {
-		buffer.copyToChannel(chunk, 0, pos);
-		pos += chunk.length;
-	}
+	const buffer = new AudioBuffer({ numberOfChannels: 1, length: samples.length, sampleRate: heard_rate });
+	buffer.copyToChannel(samples, 0);
 	analyze(await resample(buffer));
 	if (listening && !listening.stopping)
 		status($("status").textContent + ", still listening");
@@ -1017,7 +1040,7 @@ record.addEventListener("pointerdown", event => {
 	if (event.button)
 		return;
 	record.setPointerCapture(event.pointerId);
-	start_recording();
+	start_recording(event);
 });
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
 	record.addEventListener(type, stop_recording);
@@ -1029,13 +1052,13 @@ document.addEventListener("keydown", event => {
 		return;
 	event.preventDefault();
 	if (!event.repeat)
-		start_recording();
+		start_recording(event);
 });
 document.addEventListener("keyup", event => {
 	if (!space(event))
 		return;
 	event.preventDefault();
-	stop_recording();
+	stop_recording(event);
 });
 window.addEventListener("blur", stop_recording);
 

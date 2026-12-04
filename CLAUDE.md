@@ -48,7 +48,10 @@ README.md for usage and how it works.
   from ROBUSTO (see "WebAssembly module").
 - `index.html`: the page. It listens to the microphone, with a meter of
   its peak level, and records while record or the space bar is held, from
-  the last chunks heard before, or opens an audio
+  a little after the press to a little before the release, against their
+  mechanical noise: the tap numbers its chunks by the frames of the context,
+  and the events map to those by `currentTime` and the latency of the
+  microphone, or opens an audio
   file, decodes it with an `OfflineAudioContext` at the rate of the module
   it runs, mixing it to mono, runs the module, copies its results and draws the views: the spectrogram with the
   harmonics, the mix of harmonics and noise of each band of voiced frames
