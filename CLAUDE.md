@@ -18,7 +18,7 @@ README.md for usage and how it works.
   then the pitch track over the whole recording in `track()`, the
   harmonic amplitudes of the voiced frames in `harmonize()`, the smooth
   envelope of every frame in `smooth()` and the mix of harmonics and noise
-  of the voiced frames in `mixture()`.
+  of the voiced frames in `mixture()`, averaged over time in `steady()`.
 - `synth.hh`: the `Synth` struct, which rebuilds the audio from a `Voice` in
   `synthesize()`: the harmonics from one frame center to the next in
   `harmonics()`, with their amplitudes for the pitch to synthesize from the
@@ -199,7 +199,7 @@ so code must:
   15 ms for the mix, so a frame doesn't see faster changes, but the
   parameters are sampled three times as often, which was heard as less
   warble on a close recording of a male voice. What counts in frames was
-  scaled to keep its time: `pitch_memory` 200 ms, the
+  scaled to keep its time: `mix_steady` 40 ms, `pitch_memory` 200 ms, the
   noise of the synthesis 40 ms, and the costs of a change in `track()`
   tripled, as a voiced or unvoiced stretch costs three times the frames.
   Numbers below measured with frames of 10 ms, such as bits per second,
@@ -421,21 +421,24 @@ so code must:
   With 40 ms, a moving pitch blurred them more. The lowest band, up to
   about 260 Hz, stays harmonic: with noise there, analyzing the
   synthesis of a female voice found the octave below. Unvoiced frames are
-  all noise, as before. The mix of each frame stays as measured: `steady()`
-  averaged it over 40 ms before and after within the voiced run, as from one
-  frame of 10 ms to the next the measure moved by about 0.15, but with frames
-  of 3.33 ms it went, to leave what to keep to the wavelet of the codec. On a
-  short male voice, the mix then cost about 400 instead of 210 bits per second,
-  and the voice decoded from about 960 instead of 770 bits per second.
+  all noise, as before. `steady()` then averages the mix over 40 ms
+  before and after, within the voiced run: from one frame of 10 ms to the
+  next, the measure moved by about 0.15, which is noise of the measure, not
+  the voice. With frames of 3.33 ms it went for a while, to leave what to
+  keep to the wavelet of the codec, and came back: with the mix in the bit
+  planes of the envelope, the spectra stayed within a few hundredths of a dB
+  either way at 400 to 2000 bits per second, a measure that doesn't judge
+  noise, and the voice coded in full took 11 to 13% more bytes without it,
+  as the wavelet codes the noise of the measure like detail of the voice.
 - The synthesis scales each harmonic by the square root of the mix at its
   frequency, linear on the mel scale between the centers of the mix bands,
   and adds noise with the rest of the power of the envelope, as for
   unvoiced frames. The mix of the synthesis analyzed again follows that of
   the original within a few hundredths in most bands, where the harmonic
   synthesis read as 0.9 and more throughout; real voices fall from about 1
-  below 1 kHz to 0.1 to 0.4 above 4 kHz. Averaged by `steady()`, as it was,
-  the mix of the synthesis read 0.03 to 0.15 lower than the original in the
-  middle bands. The spectra of the synthesis without smoothing, which see the
+  below 1 kHz to 0.1 to 0.4 above 4 kHz. Averaged by `steady()`, the mix of
+  the synthesis reads 0.03 to 0.15 lower than the original in the middle
+  bands. The spectra of the synthesis without smoothing, which see the
   noise between the harmonics, get 0.2 to 0.4 dB closer to the original,
   except for a low male voice, 0.3 dB further. Smoothed over 140 Hz, they get a few tenths further on most
   voices, as two spectra of noise differ by chance where the harmonic
