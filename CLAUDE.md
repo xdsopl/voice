@@ -46,7 +46,9 @@ README.md for usage and how it works.
 - `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice`, a
   `Synth` and a `Codec`, and the stand-ins for standard headers it is built with, copied
   from ROBUSTO (see "WebAssembly module").
-- `index.html`: the page. It records from the microphone or opens an audio
+- `index.html`: the page. It listens to the microphone, with a meter of
+  its peak level, and records while record or the space bar is held, from
+  the last chunks heard before, or opens an audio
   file, decodes it with an `OfflineAudioContext` at the rate of the module
   it runs, mixing it to mono, runs the module, copies its results and draws the views: the spectrogram with the
   harmonics, the mix of harmonics and noise of each band of voiced frames
