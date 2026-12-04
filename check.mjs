@@ -184,14 +184,14 @@ for (const [monotone, bitrate] of [[0, 0], [120, 0], [0, 1000], [120, 1000]]) {
 	new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(coded);
 	const decoded = wasm.decode(bytes);
 	const same = decoded == count && new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).every((v, i) => v == expected[i]);
-	/* the examples of the page, coded before, still decode: the format is frozen */
-	for (const name of ["examples/rick_1200.voice", "examples/roboto_1200.voice"]) {
+	/* the examples of the page, coded before, still decode, and as long as they were: the format is frozen */
+	for (const [name, length] of [["examples/rick_1200.voice", 5382], ["examples/roboto_1200.voice", 1563]]) {
 		const example = readFileSync(name);
 		new Uint8Array(wasm.memory.buffer, wasm.coded(), example.length).set(example);
 		const samples = wasm.decode(example.length), frames = samples < 0 ? 0 : Math.floor(samples / hop) + 1;
 		const voiced = new Float32Array(wasm.memory.buffer, wasm.pitch(), frames).filter(f => f > 0).length;
 		console.log(name + ": " + example.length + " bytes, " + (samples < 0 ? "refused" : frames + " frames, " + voiced + " voiced"));
-		if (samples < 0 || !voiced)
+		if (samples < 0 || !voiced || frames != length)
 			++failed;
 	}
 	new Uint8Array(wasm.memory.buffer, wasm.coded(), 4).set([0x52, 0x49, 0x46, 0x46]);

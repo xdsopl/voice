@@ -70,10 +70,13 @@ README.md for usage and how it works.
   first and then a new audio context, and leaving the page lets go of both.
 - `examples/`: two recordings of the author, as Rick and as a robot, coded
   at 1200 bits per second by `encode(1200, 0)` of the module at 16000 Hz
-  the page had then, as the page saves them. The page offers them, opens
-  with the first, and
-  `check.mjs` decodes them with each module. They were coded once and stay as
-  they are: as the format is frozen, they must decode however the analysis
+  the page had then, as the page saves them, and when the frames went from
+  10 ms to 3.33 ms, decoded, each frame between two linear in the envelope,
+  the mix and the logarithm of the pitch and voiced as the nearer, and coded
+  again at 1200 bits per second by a program that isn't kept, 5382 and 1563
+  frames. The page offers them, opens with the first, and
+  `check.mjs` decodes them with each module and checks their frames. They
+  stay as they are: as the format is frozen, they must decode however the analysis
   or the encoder changes. Don't recode them, and don't commit the
   recordings.
 - `check.mjs`: the Node.js check of the module and the native program (see
