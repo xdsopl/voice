@@ -1,6 +1,6 @@
 ### VOICE analyzer
 
-Analyzes a whole recording of a voice the way a harmonic speech codec sees it: the pitch, the voicing, the energy and the amplitude of each harmonic every 10 ms, and shows them over a spectrogram.
+Analyzes a whole recording of a voice the way a harmonic speech codec sees it: the pitch, the voicing, the energy and the amplitude of each harmonic every 3.33 ms, and shows them over a spectrogram.
 It also synthesizes the voice back from that analysis, as it is or with all of it at one pitch, a monotone, or from what a decoder gets of the voice coded into as few as 500 bits per second.
 This is the analysis and synthesis of a codec, for looking at and playing with voices, and for experiments with coding.
 
@@ -25,7 +25,7 @@ If libc++ is not installed, build with `make CXX="g++ -march=native"`.
 
 ### Native analysis
 
-The native program analyzes a WAV file at 44100 or 48000 Hz and prints a line every 10 ms: the time, the pitch in Hz (zero when unvoiced), the voicing, the energy in dB of a full scale sine and the number of harmonics:
+The native program analyzes a WAV file at 44100 or 48000 Hz and prints a line every 3.33 ms: the time, the pitch in Hz (zero when unvoiced), the voicing, the energy in dB of a full scale sine and the number of harmonics:
 
 ```
 ./analyze voice.wav
@@ -60,7 +60,7 @@ sox input.ogg -c 1 -r 48000 -b 16 voice.wav
 ### How it works
 
 * The audio loses DC and rumble below about 20 Hz.
-* Every 10 ms, the normalized cross correlation of 25 ms of audio with the same 25 ms up to 20 ms later, computed with FFTs, gives up to eight candidates for the period of the pitch from 50 to 500 Hz, refined with a parabola through the peaks. The correlation runs on a copy without what is below 100 Hz, so mains hum doesn't look like a voice, while the harmonics still show the period of the lowest voices, and without what is above 8 kHz, so hiss doesn't hide it.
+* Every 3.33 ms, the normalized cross correlation of 25 ms of audio with the same 25 ms up to 20 ms later, computed with FFTs, gives up to eight candidates for the period of the pitch from 50 to 500 Hz, refined with a parabola through the peaks. The correlation runs on a copy without what is below 100 Hz, so mains hum doesn't look like a voice, while the harmonics still show the period of the lowest voices, and without what is above 8 kHz, so hiss doesn't hide it.
 * Dynamic programming over the whole recording picks the path through the candidates, or unvoiced, of least cost: a voiced frame costs less for higher correlation and slightly less for shorter periods, against doubling the period, an unvoiced frame costs as much as its best correlation, a change of pitch costs by the octave, starting or ending a voiced stretch costs a little, and voicing frames 50 dB below the loudest costs more.
 * The power spectrum of 40 ms with a Hann window, zero padded to bins of 12.5 Hz, gives the spectrogram, and for voiced frames the amplitude of each harmonic from the power of the bins within half the pitch around it.
 * A smooth envelope of 32 values per frame, in bands of equal width on the mel scale up to 8 kHz, the band of a wide band speech codec, describes both kinds of frame: the curve through the harmonics of voiced frames, and the power spectrum of unvoiced ones, as a density, so a harmonic counts as its power spread over the pitch.

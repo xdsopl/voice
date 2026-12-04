@@ -19,9 +19,10 @@ struct Synth
 	static const int harm_max = voice_type::harm_max;
 	static const int bins = voice_type::bins;
 	static const int spec_fft = voice_type::spec_fft;
-	// the noise of each frame is as long as the spectrum it was measured with, four hops, so it doesn't smear the spectrum
-	// more than the analysis did, overlap added with a sine window over a square root of two, whose squares add up to one
-	static const int noise_len = 4 * hop;
+	// the noise of each frame is as long as the spectrum it was measured with, 40 ms, twelve hops, so it doesn't smear
+	// the spectrum more than the analysis did, overlap added with a sine window over the square root of six, whose
+	// squares add up to one
+	static const int noise_len = 12 * hop;
 	static_assert(noise_len <= spec_fft, "noise must fit into the transform");
 	DSP::FastFourierTransform<spec_fft, cmplx, 1> bwd;
 	cmplx fdom[spec_fft], tdom[spec_fft];
@@ -37,7 +38,7 @@ struct Synth
 	Synth() : length(0), seed(1)
 	{
 		for (int i = 0; i < noise_len; ++i)
-			noise_win[i] = DSP::sin(DSP::Const<value>::Pi() * (i + value(0.5)) / noise_len) * DSP::Const<value>::InvSqrtTwo();
+			noise_win[i] = DSP::sin(DSP::Const<value>::Pi() * (i + value(0.5)) / noise_len) / std::sqrt(value(6));
 		for (int k = 0; k < harm_max; ++k) {
 			value phase = DSP::Const<value>::TwoPi() * uniform();
 			offset[k] = cmplx(DSP::cos(phase), DSP::sin(phase));

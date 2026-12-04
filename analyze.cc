@@ -41,7 +41,7 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, i
 	std::cout << std::fixed;
 	for (int t = 0; t < frames; ++t) {
 		voiced += voice->pitch[t] > 0;
-		std::cout << std::setprecision(2) << t / 100.
+		std::cout << std::setprecision(4) << t * double(voice_type::hop) / rate
 			<< " " << std::setprecision(2) << voice->pitch[t]
 			<< " " << std::setprecision(3) << voice->voicing[t]
 			<< " " << std::setprecision(1) << voice->energy[t]
@@ -82,7 +82,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2 || argc > 6) {
 		std::cerr << "usage: " << argv[0] << " INPUT.wav [OUTPUT.wav [MONOTONE [BITRATE [NOISE]]]]" << std::endl;
-		std::cerr << "prints a line per 10 ms: seconds, pitch in Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics" << std::endl;
+		std::cerr << "prints a line per 3.33 ms: seconds, pitch in Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics" << std::endl;
 		std::cerr << "and writes the synthesis to OUTPUT.wav, with all voiced frames at MONOTONE Hz if not zero," << std::endl;
 		std::cerr << "from the voice coded with at most BITRATE bits per second if not zero," << std::endl;
 		std::cerr << "with the noise of voiced frames at NOISE times its share, from 0 for all harmonic to 1 as analyzed, the default" << std::endl;

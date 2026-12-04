@@ -2,7 +2,7 @@
 
 VOICE, a C++17 voice analyzer: it analyzes a whole recording the way a
 harmonic speech codec sees it, with the pitch, the voicing, the energy and the
-amplitude of each harmonic every 10 ms, and shows them over a spectrogram in
+amplitude of each harmonic every 3.33 ms, and shows them over a spectrogram in
 the browser, and synthesizes the voice back from that, as it was or at one
 pitch, a monotone, or from what a decoder gets of the voice coded into a
 given number of bits: this is the analysis and synthesis of a harmonic codec,
@@ -188,7 +188,18 @@ so code must:
 
 ## Design decisions
 
-- One frame every 10 ms, `hop = rate / 100`, centered on sample `t * hop`.
+- One frame every 3.33 ms, `hop = rate / 300`, centered on sample `t * hop`,
+  147 samples at 44100 Hz and 160 at 48000 Hz, which is why 16000 Hz went.
+  With frames of 10 ms, as most codecs have, the synthesis warbled more: the
+  windows stay as they were, 25 ms for the pitch, 40 ms for the spectrum and
+  15 ms for the mix, so a frame doesn't see faster changes, but the
+  parameters are sampled three times as often, which was heard as less
+  warble on a close recording of a male voice. What counts in frames was
+  scaled to keep its time: `mix_steady` 40 ms, `pitch_memory` 200 ms, the
+  noise of the synthesis 40 ms, and the costs of a change in `track()`
+  tripled, as a voiced or unvoiced stretch costs three times the frames.
+  Numbers below measured with frames of 10 ms, such as bits per second,
+  weren't all measured again.
   Samples outside the recording read as zero. A recording is at most 60
   seconds, `audio_max`, which sizes all buffers.
 - All of the analysis runs on the whole recording at once, not as a stream,
@@ -282,10 +293,10 @@ so code must:
   voices, and 24 bands up to about 0.8 dB more.
 - The codec codes the whole recording at once, into at most as many bytes as
   the bitrate allows over its length. It codes the number of frames, not of
-  samples: frames are 10 ms, the bands and the mix bands end at 8 kHz and the
+  samples: frames are 3.33 ms, the bands and the mix bands end at 8 kHz and the
   pitch is in Hz at 44100 and 48000 Hz alike, so a voice coded at one
   of them decodes to the same voice at the other. The decoder makes the voice as
-  long as its last frame reaches, up to 10 ms longer than the recording. The voicing goes as alternating runs
+  long as its last frame reaches, up to a frame longer than the recording. The voicing goes as alternating runs
   of unvoiced and voiced frames, the pitch of each voiced run in quarters of
   a semitone, its first against the last of the run before, then its
   changes: about 160 to 210 bits per second of speech. Eighths of a semitone
@@ -338,7 +349,11 @@ so code must:
   of 1/256 costs too much on the long runs of zeros of the top planes. More
   contexts, by more neighbours, by the finest subbands or for the first bit
   after a coefficient became significant, gained less than 1%.
-- The format of the coded voice is frozen. It has no header, magic or
+- The format of the coded voice is frozen, until it changes for good: frames
+  went from 10 ms to 3.33 ms, so a voice coded before decodes three times as
+  fast. Coded every frame, the voicing, the pitch and the mix took about 760
+  instead of 470 bits per second of a short male voice before the envelope got any,
+  and at 800 bits per second, the coded synthesis fell apart. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
   voicing runs with the pitch, the mean of the mix and its image when a frame
@@ -347,7 +362,7 @@ so code must:
   adapt, the Elias gamma codes, the wavelet and its levels, the order of the
   subbands and of the coefficients within them, their weights, the dead zone,
   the steps of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
-  kHz, and frames of 10 ms. The encoder may choose differently within it, as
+  kHz, and frames of 3.33 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
   bias of what it lacks or the synthesis. The decoder refuses what no encoder
   writes: a pitch outside 0 to 159 steps, 50 to 497.6 Hz, a mean of the mix
@@ -375,7 +390,7 @@ so code must:
   With 40 ms, a moving pitch blurred them more. The lowest band, up to
   about 260 Hz, stays harmonic: with noise there, analyzing the
   synthesis of a female voice found the octave below. Unvoiced frames are
-  all noise, as before. `steady()` then averages the mix over four frames
+  all noise, as before. `steady()` then averages the mix over 40 ms
   before and after, within the voiced run: from one frame to the next, the
   measure moved by about 0.15, which is noise of the measure, not the
   voice, and cost the codec several times the bits.

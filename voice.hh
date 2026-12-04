@@ -32,8 +32,8 @@ struct Voice
 				return n;
 		}
 	}
-	// a frame every 10 ms
-	static const int hop = rate / 100;
+	// a frame every 3.33 ms, a third of the 10 ms of most codecs, so the harmonics follow the voice closer
+	static const int hop = rate / 300;
 	static const int seconds_max = 60;
 	static const int audio_max = rate * seconds_max;
 	static const int frames_max = audio_max / hop + 1;
@@ -62,24 +62,25 @@ struct Voice
 	static const int mix_len = rate * 15 / 1000;
 	// and at the lag of the best correlation within this many per mille of the period
 	static const int mix_search = 10;
-	// and then averaged over this many frames before and after, within the voiced run
-	static const int mix_steady = 4;
+	// and then averaged over this many frames before and after, 40 ms, within the voiced run
+	static const int mix_steady = 12;
 	static const int mix_fft = fft_length(mix_len);
 	// the spectrogram maps this many dB below a full scale sine to 0 .. 255
 	static constexpr value spec_range = 100;
 
-	// the costs of the pitch tracker, in units of the normalized cross correlation
+	// the costs of the pitch tracker, in units of the normalized cross correlation: a frame costs for each 3.33 ms,
+	// a change once, so changes cost three times what they did with frames of 10 ms, to keep the balance
 	// the costs of a voiced frame favour shorter lags by up to lag_weight, against doubling the period
 	static constexpr value lag_weight = 0.3;
 	// the cost of an unvoiced frame, on top of the best correlation of that frame
 	static constexpr value unvoiced_bias = 0.1;
 	// the cost of a change of pitch per octave between consecutive frames
-	static constexpr value octave_cost = 2;
+	static constexpr value octave_cost = 6;
 	// the cost of starting or ending a voiced stretch
-	static constexpr value voicing_cost = 0.3;
+	static constexpr value voicing_cost = 0.9;
 	// an unvoiced stretch remembers the pitch before it, so a voiced stretch after it pays for a change of pitch too,
-	// less the longer the unvoiced stretch, down to nothing after this many frames
-	static const int pitch_memory = 20;
+	// less the longer the unvoiced stretch, down to nothing after this many frames, 200 ms
+	static const int pitch_memory = 60;
 	// frames this many dB below the loudest frame are silence, and voicing them costs silence_cost more
 	static constexpr value silence_dB = 50, silence_cost = 1;
 	// candidates need at least this much correlation

@@ -8,7 +8,9 @@ import { readFileSync, writeFileSync, unlinkSync } from "fs";
 import { execFileSync } from "child_process";
 
 /* the rate of the module to check, 44100 or 48000 Hz */
-const rate = Number(process.argv[2] || 48000), hop = rate / 100;
+const rate = Number(process.argv[2] || 48000), hop = rate / 300;
+/* frames within 40 ms */
+const near = 12;
 console.log("at " + rate + " Hz");
 const { instance } = await WebAssembly.instantiate(readFileSync("voice_" + rate + ".wasm"));
 const wasm = instance.exports;
@@ -51,7 +53,7 @@ let failed = 0, voiced = 0, errors = 0, worst = 0, missed = 0, false_voiced = 0;
 for (let t = 0; t < frames; ++t) {
 	const i = t * hop;
 	/* skip the frames near the edges of the voiced stretches */
-	const edge = [-1, 1].some(d => truth[Math.min(Math.max(i + d * 4 * hop, 0), length - 1)] == 0 != (truth[i] == 0));
+	const edge = [-1, 1].some(d => truth[Math.min(Math.max(i + d * near * hop, 0), length - 1)] == 0 != (truth[i] == 0));
 	if (edge)
 		continue;
 	if (truth[i]) {
@@ -143,7 +145,7 @@ for (const [monotone, bitrate] of [[0, 0], [120, 0], [0, 1000], [120, 1000]]) {
 	for (let t = 0; t < frames; ++t) {
 		/* skip where the analysis changes voicing nearby, and the pause with hum: the synthesis turns the hum into noise
 		   with the spectrum the analysis saw, whose skirt above 100 Hz the pitch search takes for a weak voice */
-		if ([-4, 4].some(d => (pitch[Math.min(Math.max(t + d, 0), frames - 1)] > 0) != (pitch[t] > 0)))
+		if ([-near, near].some(d => (pitch[Math.min(Math.max(t + d, 0), frames - 1)] > 0) != (pitch[t] > 0)))
 			continue;
 		if (t * hop >= 1.5 * rate && t * hop < 2 * rate)
 			continue;

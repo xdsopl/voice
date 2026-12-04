@@ -331,7 +331,7 @@ struct Codec
 		ac_writer ac(&bits);
 		int quarter = std::min(std::max(int(4 * step + value(0.5)), 1), quarter_max);
 		step = value(quarter) / 4;
-		// the frames of 10 ms, which mean the same at every rate, so the voice decodes at any of them
+		// the frames of 3.33 ms, which mean the same at both rates, so the voice decodes at either
 		ac.put_number(frames, head_ctx);
 		ac.put_number(quarter, head_ctx);
 		// the voicing as alternating runs, starting with an unvoiced one, and the pitch of each voiced run

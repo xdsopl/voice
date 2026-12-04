@@ -525,7 +525,7 @@ function draw_inspect() {
 			ctx.fill();
 		}
 	}
-	$("readout").textContent = (t / 100).toFixed(2) + " s  " +
+	$("readout").textContent = (t * result.hop / rate).toFixed(3) + " s  " +
 		(f0 ? f0.toFixed(1) + " Hz " + note(f0) + ", " + hcount[t] + " harmonics" : "unvoiced") +
 		", voicing " + voicing[t].toFixed(2) + ", energy " + energy[t].toFixed(1) + " dB" +
 		(f0 ? "\nharmonic share from low to high: " + Array.from(result.mix.subarray(t * result.nmix, (t + 1) * result.nmix), m => m.toFixed(2)).join(" ") : "");
@@ -684,7 +684,7 @@ async function play(which) {
 	const source = ctx.createBufferSource();
 	source.buffer = buffer;
 	source.connect(ctx.destination);
-	const offset = view.mark / 100;
+	const offset = view.mark * result.hop / rate;
 	source.start(0, offset);
 	const button = which == "synthesis" ? "play-synthesis" : "play";
 	playing = { source, start: ctx.currentTime, offset, frame: view.mark, which, button };
@@ -693,7 +693,7 @@ async function play(which) {
 	const follow = () => {
 		if (!playing || playing.source != source)
 			return;
-		playing.frame = Math.round(100 * (ctx.currentTime - playing.start + offset));
+		playing.frame = Math.round((ctx.currentTime - playing.start + offset) * rate / result.hop);
 		/* keep the playhead in view */
 		if (playing.frame > view.first + view.span || playing.frame < view.first) {
 			view.first = playing.frame - view.span / 10;
