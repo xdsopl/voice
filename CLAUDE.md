@@ -376,6 +376,27 @@ so code must:
   which brings the decoded envelope about 0.002 to 0.004 dB RMS closer on
   average over the bitrates and up to 0.03 dB at some, only a single
   subband being cut.
+- The dead zone and that bias pull the coefficients towards zero, which
+  flattens the formants: on loud frames, at the peaks of the envelope at
+  least 3 dB above the bands two away, the decoded envelope came out 3.5
+  to 7.6 dB too low at 500 bits per second and the valleys 2 to 3.6 dB too
+  high, still 1 and 1.5 dB at 2000. So the decoder expands the envelope of
+  each frame in dB around its mean over `postfilter_half` bands, 2, to
+  either side, by a gain from the bits per second it got: 1.75 up to 800,
+  then linear to 1.15 at 2000 and to none at 3000. This takes back only a
+  part of what was lost, as most of the detail of the formants isn't in
+  the bits at low bitrates, and raises the error of the envelope on loud
+  frames: over five recordings of three voices, the contrast lost at the
+  formants went from 8.3 to 7.1 dB at 500 bits per second, 6.6 to 4.5 at
+  800, 5.0 to 2.7 at 1200 and 3.2 to 2.3 at 2000, the error at the peaks
+  from 7.4 to 7.2, 5.5 to 5.3, 4.2 to 4.0 and 3.0 to 2.8 dB RMS, and the
+  error over all bands from 5.5 to 5.7, 4.1 to 4.4, 3.2 to 3.4 and 2.3 to
+  2.4. With a DCT over the bands in place of the wavelet, a gain of 1.75
+  sounded better than 1 and 1.3 at 500 and 800 bits per second, and than
+  keeping the power of each frame, which made the peaks worse, and the
+  wavelet measured the same. There, coarser steps for the finer ripple over
+  the bands, unlike those over time, flattened the formants more and
+  sounded worse.
 - The whole stream goes through one binary arithmetic coder, with 16
   bits of range as in the arithmetic branches of xdsopl/dwt, each bit in a
   context of its own kind. Integers are Elias gamma codes of one more, the

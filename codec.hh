@@ -37,6 +37,8 @@ struct Codec
 	static constexpr value envelope_min = -300, envelope_max = 100;
 	// at most this many quarters of a dB as the step of the envelope
 	static const int quarter_max = 400;
+	// the postfilter of the decoder expands the envelope around its mean over this many bands to either side
+	static const int postfilter_half = 2;
 	// the mix in tenths of the power, as a change of a tenth at a share of a half changes the harmonics and the noise
 	// by about a dB, so it is coded on the scale of the envelope in dB, with the same steps, and its mean as a whole number
 	static constexpr value mix_scale = 10;
@@ -523,6 +525,38 @@ struct Codec
 		const value *env = mix + mixes;
 		for (int i = 0; i < coefs; ++i)
 			voice->envelope[i] = std::min(std::max(env[i] + level, envelope_min), envelope_max);
+		if (frames)
+			postfilter(voice, postfilter_gain(value(bytes < bytes_max ? bytes : bytes_max) * 8 * 100 / frames));
 		return true;
+	}
+	// the gain of the postfilter for the bits per second the decoder got: the fewer, the flatter the decoded formants
+	static value postfilter_gain(value bitrate)
+	{
+		if (bitrate <= 800)
+			return value(1.75);
+		if (bitrate <= 2000)
+			return value(1.75) - value(0.6) * (bitrate - 800) / 1200;
+		if (bitrate <= 3000)
+			return value(1.15) - value(0.15) * (bitrate - 2000) / 1000;
+		return 1;
+	}
+	// the envelope of each frame in dB expanded by gain around its mean over postfilter_half bands to either side,
+	// against the formants the dead zone and the bias of what the decoder lacks flatten
+	void postfilter(voice_type *voice, value gain)
+	{
+		if (gain <= 1)
+			return;
+		for (int t = 0; t < voice->frames; ++t) {
+			value *e = voice->envelope + t * bands, smooth[bands];
+			for (int b = 0; b < bands; ++b) {
+				int lo = std::max(b - postfilter_half, 0), hi = std::min(b + postfilter_half, bands - 1);
+				value sum = 0;
+				for (int i = lo; i <= hi; ++i)
+					sum += e[i];
+				smooth[b] = sum / (hi - lo + 1);
+			}
+			for (int b = 0; b < bands; ++b)
+				e[b] = std::min(std::max(smooth[b] + gain * (e[b] - smooth[b]), envelope_min), envelope_max);
+		}
 	}
 };
