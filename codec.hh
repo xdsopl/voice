@@ -10,7 +10,6 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 #include "cdf97.hh"
 #include "bits.hh"
 #include "exp.hh"
-#include "unit_circle.hh"
 
 template <typename value, typename cmplx, int rate>
 struct Codec
@@ -23,9 +22,8 @@ struct Codec
 	static const int mix_width = voice_type::mix_bands - 1;
 	// the pitch, the mix and the envelope, one after the other
 	static const int coefs_max = frames_max * (1 + mix_width + bands);
-	// the wavelet halves the frames while there are at least twice this many of them
+	// the wavelet halves the frames and the bands while there are at least twice this many of them
 	static const int length_min = 4;
-	static_assert(bands == 32, "the format has the DCT of 32 bands in groups of 2, 2, 4, 8 and 16");
 	// the pitch in quarters of a semitone above f0_min, up to f0_max, where the tracker stops, its mean as a whole
 	// number of them, at most pitch_max
 	static const int pitch_steps = 48, pitch_max = 159;
@@ -39,8 +37,6 @@ struct Codec
 	static constexpr value envelope_min = -300, envelope_max = 100;
 	// at most this many quarters of a dB as the step of the envelope
 	static const int quarter_max = 400;
-	// the postfilter of the decoder expands the envelope around its mean over this many bands to either side
-	static const int postfilter_half = 2;
 	// the mix in tenths of the power, as a change of a tenth at a share of a half changes the harmonics and the noise
 	// by about a dB, so it is coded on the scale of the envelope in dB, with the same steps, and its mean as a whole number
 	static constexpr value mix_scale = 10;
@@ -57,22 +53,7 @@ struct Codec
 	// where each image starts in temp, its frames and its bands
 	int images, image_start[3], image_frames[3], image_width[3];
 	// an impulse through the inverse wavelet, and the norm of what comes out at each level, the lowpass first
-	value impulse[frames_max], response[frames_max], norms[32];
-	// the orthonormal DCT-II over the bands of the envelope and over those of the mix, coefficient k of band i of n
-	// at k * n + i
-	value basis[bands * bands], mix_basis[mix_width * mix_width];
-
-	static void dct_basis(value *m, int n)
-	{
-		for (int k = 0; k < n; ++k)
-			for (int i = 0; i < n; ++i)
-				m[k * n + i] = std::sqrt(value(k ? 2 : 1) / n) * DSP::UnitCircle<value>::cos((2 * i + 1) * k % (4 * n), 4 * n);
-	}
-	Codec()
-	{
-		dct_basis(basis, bands);
-		dct_basis(mix_basis, mix_width);
-	}
+	value impulse[frames_max], response[frames_max], norms[32], band_norms[bands];
 
 	// the levels of the wavelet over n samples, and for each sample at which level it became highpass, zero for the lowpass
 	static int levels(int *level, int n)
@@ -84,23 +65,6 @@ struct Codec
 			++count;
 			for (int i = (m + 1) / 2; i < m; ++i)
 				level[i] = count;
-		}
-		return count;
-	}
-	// the groups of the DCT over the bands of the envelope, the coarsest 2 coefficients at zero, then from the finest
-	// half at one, a quarter at two and so on, as the levels of the wavelet are, returns the number of groups after
-	// the first, none for the mix, whose DCT stays in one group, and the pitch, which has a single band
-	static int groups(int *group, int W)
-	{
-		for (int i = 0; i < W; ++i)
-			group[i] = 0;
-		if (W != bands)
-			return 0;
-		int count = 0;
-		for (int m = W; m >= 4; m /= 2) {
-			++count;
-			for (int i = m / 2; i < m; ++i)
-				group[i] = count;
 		}
 		return count;
 	}
@@ -138,8 +102,8 @@ struct Codec
 		}
 	}
 	// the subbands of an image of frames by W at temp + offset after those arranged before, coded in the contexts from
-	// base on, from coarse to fine, each in the order of its frames: first the lowpass in time with the coarsest group
-	// of the DCT over the bands, then by the sum of how far each is from it
+	// base on, from coarse to fine, each in the order of its frames: first the lowpass in time and frequency, then by the
+	// sum of how far each is from it
 	void arrange(int frames, int W, int offset, int base)
 	{
 		if (!images)
@@ -151,10 +115,12 @@ struct Codec
 		int pos = start[subbands];
 		// the levels over time where the coefficients of this image will go
 		int *time = coef + pos, freq[bands];
-		int tl = levels(time, frames), fl = groups(freq, W);
+		int tl = levels(time, frames), fl = levels(freq, W);
 		// so a step of each subband is as large after the inverse wavelet as any other: the bit planes of all of them
-		// weigh the same, which the wavelet doesn't keep by itself, at about 0.8 to 1.3, and the DCT does
+		// weigh the same, which the wavelet doesn't keep by itself, at about 0.8 to 1.3
 		level_norms(norms, time, frames, tl);
+		for (int b = 0; b < W; ++b)
+			band_norms[b] = norm_at(W, b);
 		auto far = [](int level, int count) { return level ? count + 1 - level : 0; };
 		for (int sum = 0; sum <= tl + fl; ++sum) {
 			for (int ft = 0; ft <= tl && ft <= sum; ++ft) {
@@ -176,7 +142,7 @@ struct Codec
 						order[pos] = offset + t * W + b;
 						// the finest changes over time are heard the least
 						weight[pos] = ft == tl && tl ? 2 : ft == tl - 1 && tl > 1 ? value(1.41421356237309504880) : 1;
-						weight[pos] /= norms[time[t]];
+						weight[pos] /= norms[time[t]] * band_norms[b];
 						++pos;
 					}
 				}
@@ -184,22 +150,7 @@ struct Codec
 		}
 		start[subbands] = pos;
 	}
-	// the DCT of the n bands of a frame of the envelope or of the mix, or back
-	void dct(value *row, int n, bool back)
-	{
-		const value *m = n == bands ? basis : mix_basis;
-		value out[bands];
-		for (int k = 0; k < n; ++k) {
-			value sum = 0;
-			for (int i = 0; i < n; ++i)
-				sum += (back ? m[i * n + k] : m[k * n + i]) * row[i];
-			out[k] = sum;
-		}
-		for (int k = 0; k < n; ++k)
-			row[k] = out[k];
-	}
-	// the wavelet over the frames of each of the W bands, then the DCT over the bands of each frame of the envelope
-	// and of the mix
+	// the wavelet over the frames of each of the W bands, then over the bands of each frame
 	void forward(value *img, int frames, int W)
 	{
 		for (int b = 0; b < W; ++b) {
@@ -209,16 +160,29 @@ struct Codec
 					img[t * W + b] = line[t];
 			}
 		}
-		if (W == bands || W == mix_width)
-			for (int t = 0; t < frames; ++t)
-				dct(img + t * W, W, false);
+		for (int t = 0; t < frames; ++t) {
+			value *row = img + t * W;
+			for (int n = W; n >= 2 * length_min; n = (n + 1) / 2) {
+				cdf97(line, row, n, 1, 1);
+				for (int b = 0; b < n; ++b)
+					row[b] = line[b];
+			}
+		}
 	}
 	void inverse(value *img, int frames, int W)
 	{
-		if (W == bands || W == mix_width)
-			for (int t = 0; t < frames; ++t)
-				dct(img + t * W, W, true);
 		int sizes[32], count;
+		for (int t = 0; t < frames; ++t) {
+			value *row = img + t * W;
+			count = 0;
+			for (int n = W; n >= 2 * length_min; n = (n + 1) / 2)
+				sizes[count++] = n;
+			while (count--) {
+				icdf97(line, row, sizes[count], 1, 1);
+				for (int b = 0; b < sizes[count]; ++b)
+					row[b] = line[b];
+			}
+		}
 		for (int b = 0; b < W; ++b) {
 			count = 0;
 			for (int n = frames; n >= 2 * length_min; n = (n + 1) / 2)
@@ -559,38 +523,6 @@ struct Codec
 		const value *env = mix + mixes;
 		for (int i = 0; i < coefs; ++i)
 			voice->envelope[i] = std::min(std::max(env[i] + level, envelope_min), envelope_max);
-		if (frames)
-			postfilter(voice, postfilter_gain(value(bytes < bytes_max ? bytes : bytes_max) * 8 * 100 / frames));
 		return true;
-	}
-	// the gain of the postfilter for the bits per second the decoder got: the fewer, the flatter the decoded formants
-	static value postfilter_gain(value bitrate)
-	{
-		if (bitrate <= 800)
-			return value(1.75);
-		if (bitrate <= 2000)
-			return value(1.75) - value(0.6) * (bitrate - 800) / 1200;
-		if (bitrate <= 3000)
-			return value(1.15) - value(0.15) * (bitrate - 2000) / 1000;
-		return 1;
-	}
-	// the envelope of each frame in dB expanded by gain around its mean over postfilter_half bands to either side,
-	// against the formants the dead zone and the bias of what the decoder lacks flatten
-	void postfilter(voice_type *voice, value gain)
-	{
-		if (gain <= 1)
-			return;
-		for (int t = 0; t < voice->frames; ++t) {
-			value *e = voice->envelope + t * bands, smooth[bands];
-			for (int b = 0; b < bands; ++b) {
-				int lo = std::max(b - postfilter_half, 0), hi = std::min(b + postfilter_half, bands - 1);
-				value sum = 0;
-				for (int i = lo; i <= hi; ++i)
-					sum += e[i];
-				smooth[b] = sum / (hi - lo + 1);
-			}
-			for (int b = 0; b < bands; ++b)
-				e[b] = std::min(std::max(smooth[b] + gain * (e[b] - smooth[b]), envelope_min), envelope_max);
-		}
 	}
 };

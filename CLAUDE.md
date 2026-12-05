@@ -351,24 +351,19 @@ so code must:
   At quarters of a semitone, the changes are the voice moving, not the
   tracker jittering. The envelope minus its mean,
   rounded to a dB, goes through the CDF 9/7 wavelet over the frames of each
-  band, while there are at least eight, and then through an orthonormal
-  DCT-II over the 32 bands of each frame, a tensor product: the changes over
-  time and over frequency differ too much in scale for the square subbands
-  of an image, which cost about 10% more, and mixing them would morph
-  between events. The DCT packs the smooth envelope over the bands, as a
-  cepstrum does, into fewer coefficients than three levels of the wavelet,
-  whose lowpass of four bands left the slow curvature to the highpass. Its
-  coefficients go in groups of 2, 2, 4, 8 and 16, coarse first, as the
-  levels of the wavelet did: against the wavelet over the bands, over five
-  recordings of three voices, the envelope over loud frames got 0.2 to 0.8
-  dB closer at 500 bits per second on four of them, 0.07 further on one,
-  mostly 0.1 to 0.2 closer at 800 and 1200, up to 0.4 on one and 0.08
-  further on another, and within about a tenth at 2000, and it sounded
-  better at 500. Groups of 4, 4, 8 and 16 were a little worse. Coded whole,
-  it takes 0.2 to 1.3% more bytes at a quarter dB on speech, 11% more on
-  the synthetic voice of `check.mjs`, and 0.2 to 6% fewer at 1 to 4 dB. At the formants it is about
-  as good as the wavelet, so the postfilter is as needed. The basis comes
-  from `DSP::UnitCircle`, as the module has no `cos`. The coefficients, in steps of a quarter dB with a dead zone around
+  band and then over the bands of each frame, while there are at least eight,
+  a tensor product: the changes over time and over frequency differ too
+  much in scale for the square subbands of an image, which cost about 10%
+  more. An orthonormal DCT-II over the 32 bands, in groups of 2, 2, 4, 8
+  and 16, took the place of the wavelet over the bands for a while: it
+  packed the smooth envelope, as a cepstrum does, into fewer coefficients
+  than three levels of the wavelet, and got the spectra of the synthesis
+  0.15 to 1 dB closer at 500 bits per second, but only up to about 0.1 at
+  1200 and 2000. The codec is to carry what the analysis measures, as it
+  is, and leave all of the rest to the bit planes: given the envelope
+  unsmoothed at 256 points on the mel scale, the wavelet gets more levels
+  and compacted it about as well as the DCT, within about 0.05 dB at 2000
+  bits per second, and sounded more neutral. The coefficients, in steps of a quarter dB with a dead zone around
   zero, go in bit planes from the most significant down, each plane through
   all subbands from coarse to fine, as in xdsopl/dwt: whether each
   coefficient becomes significant, with its sign when it does, then a bit
@@ -376,8 +371,9 @@ so code must:
   largest coefficient. Cutting this anywhere is what sets the bitrate,
   so the decoder gets the coarse envelope first. A step of each subband
   counts as large as it comes out of the inverse wavelet, which keeps the
-  subbands at about 0.8 to 1.3 by itself, while the DCT keeps them all at
-  one: each level over time by the norm of a coefficient of one in the middle of the level, as only a few near the ends differ
+  subbands at about 0.8 to 1.3 by itself: each band of the frequencies by
+  the norm of a coefficient of one there, and each level over time by that
+  of the one in the middle of the level, as only a few near the ends differ
   and those over all frames would take too long. So a bit plane weighs the
   same in every subband, and in the pitch, the mix and the envelope alike.
   On three voices, this got the spectra 0.1 to 0.7 dB closer at 400 to 800
@@ -393,28 +389,15 @@ so code must:
   average over the bitrates and up to 0.03 dB at some, only a single
   subband being cut.
 - The dead zone and that bias pull the coefficients towards zero, which
-  flattens the formants: on loud frames, at the peaks of the envelope at
-  least 3 dB above the bands two away, the decoded envelope came out 3.5
-  to 7.6 dB too low at 500 bits per second and the valleys 2 to 3.6 dB too
-  high, still 1 and 1.5 dB at 2000. So the decoder expands the envelope of
-  each frame in dB around its mean over `postfilter_half` bands, 2, to
-  either side, by a gain from the bits per second it got: 1.75 up to 800,
-  then linear to 1.15 at 2000 and to none at 3000. This takes back only a
-  part of what was lost, as most of the detail of the formants isn't in
-  the bits at low bitrates, and raises the error of the envelope on loud
-  frames: over five recordings of three voices, the contrast lost at the
-  formants went from 8.3 to 7.1 dB at 500 bits per second, 6.6 to 4.5 at
-  800, 5.0 to 2.7 at 1200 and 3.2 to 2.3 at 2000, the error at the peaks
-  from 7.4 to 7.2, 5.5 to 5.3, 4.2 to 4.0 and 3.0 to 2.8 dB RMS, and the
-  error over all bands from 5.5 to 5.7, 4.1 to 4.4, 3.2 to 3.4 and 2.3 to
-  2.4, measured with the wavelet over the bands, before the DCT, which
-  measured the same. With the DCT, a gain of 1.75 sounded better than 1 and
-  1.3 at 500 and 800 bits per second, and than keeping the power of each
-  frame, which made the peaks worse. Coarser steps for the finer
-  coefficients of the DCT, the square root of two for the finest 16 or that
-  and twice for the 8 before, unlike those over time, flattened the formants
-  more and sounded worse: they carry the sharpness of the formants, not
-  ripple that isn't heard.
+  flattens the formants at low bitrates: on loud frames of the 32 smooth
+  bands, the peaks of the envelope came out 3.5 to 7.6 dB too low at 500
+  bits per second, still 1 to 1.5 dB at 2000. A postfilter of the decoder
+  expanded the envelope of each frame in dB around its mean over two bands
+  to either side, by a gain from 1.75 at 800 bits per second down to none
+  at 3000: it took back a part of the contrast and raised the error of the
+  envelope. It went with the DCT: the decoder gives the voice as it got it,
+  and over the unsmoothed envelope the postfilter only made it worse, by
+  0.1 to 0.15 dB at 1200 bits per second.
 - The whole stream goes through one binary arithmetic coder, with 16
   bits of range as in the arithmetic branches of xdsopl/dwt, each bit in a
   context of its own kind. Integers are Elias gamma codes of one more, the
@@ -434,18 +417,16 @@ so code must:
   contexts, by more neighbours, by the finest subbands or for the first bit
   after a coefficient became significant, gained less than 1%.
 - The format of the coded voice is frozen, until it changes for good. The
-  mix and then the pitch went into the bit planes of the envelope, and the
-  DCT took the place of the wavelet over the bands of the envelope and then
-  came over those of the mix. It has no header, magic or
+  mix and then the pitch went into the bit planes of the envelope, a DCT
+  took the place of the wavelet over the bands of the envelope and came over
+  those of the mix, and the wavelet came back without it. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
   voicing runs, the means of the pitch and of the mix when a frame is voiced,
   the mean of the envelope, and then the images of all three, the pitch
   first and the envelope last, in the same bit planes. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
-  adapt, the Elias gamma codes, the wavelet over time and its levels, the
-  DCTs over the bands of the envelope and of the mix and their groups, the
-  order of the
+  adapt, the Elias gamma codes, the wavelet and its levels, the order of the
   subbands and of the coefficients within them, their weights, the dead zone,
   the scales of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
   kHz, and frames of 10 ms. The encoder may choose differently within it, as
@@ -510,20 +491,12 @@ so code must:
   envelope, got from 10.1 to 8.9 dB from the original at 500 bits per
   second, 8.5 to 7.0 at 600, 6.3 to 6.0 at 800 and 5.4 to 5.3 at 1000, and
   stayed within a few hundredths at 1200 and 2000, and without noise within
-  about a tenth. Over the seven bands of each frame, the mix goes through
-  an orthonormal DCT-II of its own, after the wavelet over its frames, all
-  of it in one group, so each level over time stays one subband: the level
-  the mix keeps in each band and its slope over the bands go into the
-  first coefficients, where the wavelet over the frames alone left them in
-  all seven bands. Over five recordings of three voices, the decoded mix of
-  voiced frames got from 2.42 to 2.11 tenths RMS from the analyzed one at
-  500 bits per second, 1.87 to 1.49 at 800, 1.55 to 1.28 at 1200 and 1.08
-  to 0.97 at 2000, never further on any of them, the envelope stayed within
-  a few hundredths, and the synthesis sounded at times much cleaner. In
-  groups of 2, 2 and 3 or of 1, 1, 2 and 3, coarse first, the mix stayed
-  about as close and the envelope over loud frames got up to 0.4 dB further
-  at 300 to 600 bits per second, more subbands costing more bits to skip
-  their planes and to learn their contexts.
+  about a tenth. Its seven bands are too few for the wavelet over them, so
+  only the wavelet over its frames packs it. A DCT-II over the seven bands
+  got the decoded mix of voiced frames from 2.42 to 2.11 tenths RMS from
+  the analyzed one at 500 bits per second and from 1.08 to 0.97 at 2000,
+  and went with the DCT over the envelope: the codec only peels bit planes
+  of what the analysis measured.
 - The harmonics all derive from one phasor at the pitch, kept on the unit
   circle, times a fixed random phase per harmonic, so they stay coherent, a
   change of pitch can't break the phase, and the waveform doesn't peak as a
