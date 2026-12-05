@@ -18,7 +18,7 @@ README.md for usage and how it works.
   then the pitch track over the whole recording in `track()`, the
   harmonic amplitudes of the voiced frames in `harmonize()`, the
   envelope of every frame in `curve()` and the mix of harmonics and noise
-  of the voiced frames in `mixture()`, averaged over time in `steady()`.
+  of the voiced frames in `mixture()`.
 - `synth.hh`: the `Synth` struct, which rebuilds the audio from a `Voice` in
   `synthesize()`: the harmonics from one frame center to the next in
   `harmonics()`, with their amplitudes for the pitch to synthesize from the
@@ -479,18 +479,20 @@ so code must:
   With 40 ms, a moving pitch blurred them more. The lowest band, up to
   about 260 Hz, stays harmonic: with noise there, analyzing the
   synthesis of a female voice found the octave below. Unvoiced frames are
-  all noise, as before. `steady()` then averages the mix over four frames
-  before and after, within the voiced run: from one frame to the next, the
-  measure moved by about 0.15, which is noise of the measure, not the
-  voice, and cost the codec several times the bits.
+  all noise, as before. The mix stays as measured: from one frame to the
+  next it moves by about 0.15, more than a voice does, and averaging it
+  over four frames before and after, within the voiced run, took that
+  away and cost the codec a fraction of the bits, but the codec is to carry
+  what the analysis measures, and leaves to its bit planes what of it to
+  keep.
 - The synthesis scales each harmonic by the square root of the mix at its
   frequency, linear on the mel scale between the centers of the mix bands,
   and adds noise with the rest of the power of the envelope, as for
   unvoiced frames. The mix of the synthesis analyzed again follows that of
   the original within a few hundredths in most bands, where the harmonic
   synthesis read as 0.9 and more throughout; real voices fall from about 1
-  below 1 kHz to 0.1 to 0.4 above 4 kHz. Averaged by `steady()`, the mix of
-  the synthesis reads 0.03 to 0.15 lower than the original in the middle
+  below 1 kHz to 0.1 to 0.4 above 4 kHz. Averaged over time, the mix of
+  the synthesis read 0.03 to 0.15 lower than the original in the middle
   bands. The spectra of the synthesis without smoothing, which see the
   noise between the harmonics, get 0.2 to 0.4 dB closer to the original,
   except for a low male voice, 0.3 dB further. Smoothed over 140 Hz, they get a few tenths further on most
