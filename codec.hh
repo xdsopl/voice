@@ -1,5 +1,5 @@
 /*
-Lossy coding of the voice: voicing, pitch, the mix and the smooth envelope, whose wavelet coefficients are coded in bit planes
+Lossy coding of the voice: voicing, pitch, the mix and the envelope, whose wavelet coefficients are coded in bit planes
 
 Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 */

@@ -52,12 +52,12 @@ struct Voice
 	static const int band_max = std::min(8000, rate / 2);
 	static const int harm_max = band_max / f0_min;
 	static const int cand_max = 8;
-	// the smooth envelope of each frame: its density in bands of equal width on the mel scale, from 0 Hz to band_max
-	static const int bands = 32;
+	// the envelope of each frame: its density at the bins of the spectrum above 0 Hz and below band_max, 639 of them,
+	// as there is no bin at 8 kHz at 16000 Hz
+	static const int bands = band_max * spec_fft / rate - 1;
 	static const int states = cand_max + 1;
-	// the mix of harmonics and noise of voiced frames, in bands of mix_group bands of the envelope each
-	static const int mix_group = 4;
-	static const int mix_bands = bands / mix_group;
+	// the mix of harmonics and noise of voiced frames, in bands of equal width on the mel scale up to band_max
+	static const int mix_bands = 8;
 	// measured over 15 ms, shorter than the spectrum, so a moving pitch blurs the harmonics less
 	static const int mix_len = rate * 15 / 1000;
 	// and at the lag of the best correlation within this many per mille of the period
@@ -123,9 +123,9 @@ struct Voice
 	// the amplitude in dB of a full scale sine of each harmonic of voiced frames
 	value harmonics[frames_max * harm_max];
 	unsigned char spectrogram[frames_max * bins];
-	// the edges and the centers of the bands in Hz
-	value band_edge[bands + 1], band_center[bands];
-	// the smooth envelope of each frame in dB, on the scale of the spectrogram: what a bin of noise of that density shows,
+	// the frequencies of the envelope in Hz, the bins of the spectrum from the first on, and the edges of the mix bands
+	value band_center[bands], mix_edge[mix_bands + 1];
+	// the envelope of each frame in dB, on the scale of the spectrogram: what a bin of noise of that density shows,
 	// so a harmonic of amplitude A at pitch f0 counts as noise spread over f0 Hz around it
 	value envelope[frames_max * bands];
 	// the share of the power of each mix band that is harmonic, from 0 to 1, of voiced frames, zero when unvoiced
@@ -140,11 +140,11 @@ struct Voice
 			win_sum += win[i];
 			win_pow += win[i] * win[i];
 		}
-		const value top = mel(band_max);
-		for (int i = 0; i <= bands; ++i)
-			band_edge[i] = imel(top * i / bands);
 		for (int i = 0; i < bands; ++i)
-			band_center[i] = imel(top * (i + value(0.5)) / bands);
+			band_center[i] = value(i + 1) * rate / spec_fft;
+		const value top = mel(band_max);
+		for (int i = 0; i <= mix_bands; ++i)
+			mix_edge[i] = imel(top * i / mix_bands);
 		for (int i = 0; i < mix_len; ++i)
 			mix_win[i] = hann(i + 1, mix_len + 2);
 	}
@@ -162,7 +162,7 @@ struct Voice
 	{
 		return dB(win_pow * rate / (f0 * win_sum * win_sum));
 	}
-	// the envelope of frame t at f Hz, linear in dB on the mel scale between the centers of the bands
+	// the envelope of frame t at f Hz, linear in dB between the bins
 	value envelope_at(int t, value f) const
 	{
 		const value *env = envelope + t * bands;
@@ -170,7 +170,7 @@ struct Voice
 			return env[0];
 		if (f >= band_center[bands - 1])
 			return env[bands - 1];
-		value x = mel(f) * bands / mel(band_max) - value(0.5);
+		value x = f * spec_fft / rate - 1;
 		int i = std::min(std::max(int(x), 0), bands - 2);
 		return env[i] + (x - i) * (env[i + 1] - env[i]);
 	}
@@ -378,7 +378,7 @@ struct Voice
 			int start = int(t * hop - l / 2 - mix_len / 2 + value(0.5));
 			mix_spectrum(mfreq0, start, 0);
 			mix_spectrum(mfreq1, start + whole, l - whole);
-			value c = correlation(int(band_edge[3 * mix_group] / bin + value(0.5)), std::min(int(band_max / bin + value(0.5)), mix_fft / 2));
+			value c = correlation(int(mix_edge[3] / bin + value(0.5)), std::min(int(band_max / bin + value(0.5)), mix_fft / 2));
 			if (c > best) {
 				best = c;
 				best_lag = l;
@@ -390,8 +390,8 @@ struct Voice
 		mix_spectrum(mfreq0, start, 0);
 		mix_spectrum(mfreq1, start + whole, lag - whole);
 		for (int b = 0; b < mix_bands; ++b) {
-			int lo = std::max(int(band_edge[b * mix_group] / bin + value(0.5)), 1);
-			int hi = std::min(int(band_edge[(b + 1) * mix_group] / bin + value(0.5)), mix_fft / 2);
+			int lo = std::max(int(mix_edge[b] / bin + value(0.5)), 1);
+			int hi = std::min(int(mix_edge[b + 1] / bin + value(0.5)), mix_fft / 2);
 			m[b] = std::min(std::max(correlation(lo, hi), value(0)), value(1));
 		}
 		// the lowest band, with the fundamental of most voices, stays harmonic: with noise there, the pitch search
@@ -448,37 +448,15 @@ struct Voice
 			v = amp[i] + (x - i) * (amp[i + 1] - amp[i]);
 		return v + density(f0);
 	}
-	// the envelope of the frame: the mean in dB of the density in each band, of the curve through the harmonics of
-	// voiced frames and of the power spectrum of unvoiced ones
-	void smooth(int t)
+	// the envelope of the frame as measured, at each bin: the curve through the harmonics of voiced frames and the
+	// power spectrum of unvoiced ones
+	void curve(int t)
 	{
 		value *env = envelope + t * bands;
-		const value bin = value(rate) / spec_fft;
 		const value scale = 4 / (win_sum * win_sum);
 		bool voiced = pitch[t] > 0 && harm_count[t] > 0;
-		for (int i = 0; i < bands; ++i) {
-			int lo = int(band_edge[i] / bin + value(0.5));
-			int hi = std::min(int(band_edge[i + 1] / bin + value(0.5)), bins);
-			// a band narrower than a bin takes the bin of its center
-			if (lo >= hi) {
-				lo = std::min(int(band_center[i] / bin + value(0.5)), bins - 1);
-				hi = lo + 1;
-			}
-			value sum = 0;
-			for (int k = lo; k < hi; ++k)
-				sum += voiced ? harmonic_at(t, k * bin) : dB(scale * power[k]);
-			env[i] = sum / (hi - lo);
-		}
-		// the mean in dB keeps the shape but loses power where a band has peaks and valleys,
-		// so shift the whole envelope until it has the power of the frame
-		value have = 0, want = 0;
-		for (int k = 1; k < bins && k * bin < band_max; ++k) {
-			have += DSP::exp10(envelope_at(t, k * bin) / 10);
-			want += voiced ? DSP::exp10(harmonic_at(t, k * bin) / 10) : scale * power[k];
-		}
-		value shift = dB(want) - dB(have);
 		for (int i = 0; i < bands; ++i)
-			env[i] += shift;
+			env[i] = voiced ? harmonic_at(t, band_center[i]) : dB(scale * power[i + 1]);
 	}
 	value lag_cost(value lag, value corr)
 	{
@@ -585,7 +563,7 @@ struct Voice
 		for (int t = 0; t < frames; ++t) {
 			spectrum(t);
 			harmonize(t);
-			smooth(t);
+			curve(t);
 			mixture(t);
 		}
 		steady(mix_steady);

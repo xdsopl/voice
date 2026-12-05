@@ -45,7 +45,7 @@ float spectrogram_range() { return voice_type::spec_range; }
 __attribute__((visibility("default")))
 int band_count() { return voice_type::bands; }
 
-/* the centers of the bands of the envelope in Hz */
+/* the frequencies of the envelope in Hz, the bins of the spectrum from the first on */
 __attribute__((visibility("default")))
 float *band_centers() { return voice.band_center; }
 
@@ -99,7 +99,7 @@ int mix_band_count() { return voice_type::mix_bands; }
 __attribute__((visibility("default")))
 float *mix() { return voice.mix; }
 
-/* band_count() per frame, the smooth envelope in dB on the scale of the spectrogram */
+/* band_count() per frame, the envelope in dB on the scale of the spectrogram */
 __attribute__((visibility("default")))
 float *envelope() { return voice.envelope; }
 

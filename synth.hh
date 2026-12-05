@@ -66,7 +66,7 @@ struct Synth
 			return 0;
 		return monotone > 0 ? monotone : f0;
 	}
-	// the amplitudes at the harmonics of pitch f of frame t, from its smooth envelope: the density at each harmonic,
+	// the amplitudes at the harmonics of pitch f of frame t, from its envelope: the density at each harmonic,
 	// spread over f Hz, so a lower pitch gets more but smaller harmonics of about the same power
 	static void envelope(value *amp, const voice_type &voice, int t, value f, int count)
 	{
@@ -82,7 +82,7 @@ struct Synth
 			amp[k] = std::sqrt(share) * amplitude(voice.envelope_at(t, (k + 1) * f) - density);
 		}
 	}
-	// noise with the smooth envelope of frame t, overlap added around its center, of voiced frames only the share
+	// noise with the envelope of frame t, overlap added around its center, of voiced frames only the share
 	// of the power that isn't harmonic
 	void noise(const voice_type &voice, int t)
 	{
