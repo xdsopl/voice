@@ -41,7 +41,7 @@ README.md for usage and how it works.
   synthesis as a 32 bit float WAV, and given a bitrate after the monotone,
   the synthesis from the voice coded into that many bits per second, at
   16000 Hz or more, coded at the monotone when there is one. A noise after
-  the bitrate, from 0 to 1, scales the noise of voiced frames for the
+  the bitrate, from 0 to 1, 0.5 by default, scales the noise of voiced frames for the
   synthesis and the encoder alike, by `scale_noise()`, and a hiss after the
   noise, in dB against the top of the envelope, 0 by default, sets the noise
   above 8 kHz of the synthesis, none at -100 or below.
@@ -574,7 +574,7 @@ so code must:
   frames at the monotone, unless that is zero, and leaves the analysis as it
   was. Both take the noise of voiced frames at `noise` times its share, from
   all harmonic at 0 to as analyzed at 1, by `scale_noise()` of `Voice`: the
-  noise slider of the page. `set_hiss(dB)` sets `hiss` of the `Synth` for
+  noise slider of the page, at half by default. `set_hiss(dB)` sets `hiss` of the `Synth` for
   all synthesis and decoding from then on. Less noise also costs fewer bits, and none at
   all saves the 70 to 95 bits per second of the mix for the envelope, again
   without a feature of the format: the decoder gets an all harmonic mix.
