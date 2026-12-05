@@ -1,7 +1,7 @@
 ### VOICE analyzer
 
 Analyzes a whole recording of a voice the way a harmonic speech codec sees it: the pitch, the voicing, the energy and the amplitude of each harmonic every 10 ms, and shows them over a spectrogram.
-It also synthesizes the voice back from that analysis, as it is or with all of it at one pitch, a monotone, or from what a decoder gets of the voice coded into as few as 500 bits per second.
+It also synthesizes the voice back from that analysis, as it is or with all of it at one pitch, a monotone, or from what a decoder gets of the voice coded into as few as 125 bits per second.
 This is the analysis and synthesis of a codec, for looking at and playing with voices, and for experiments with coding.
 
 The analysis is C++ compiled to WebAssembly, without Emscripten and without libc, and the page around it is plain JavaScript, like [ROBUSTO](https://github.com/aicodix/robusto).

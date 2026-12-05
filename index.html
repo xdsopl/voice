@@ -70,7 +70,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <fieldset>
 <legend>coded</legend>
 <label><input type="checkbox" id="coded"> synthesize coded</label>
-<label>with <input type="range" id="bitrate" min="0" max="30" value="13"> <span id="bitrate-value"></span></label>
+<label>with <input type="range" id="bitrate" min="-20" max="30" value="13"> <span id="bitrate-value"></span></label>
 <button id="save-coded" disabled>save coded</button>
 </fieldset>
 </div>
@@ -646,7 +646,7 @@ function audio_context(fresh) {
 	return context;
 }
 
-/* from 500 to 4000 bits per second, in steps of a tenth of an octave */
+/* from 125 to 4000 bits per second, in steps of a tenth of an octave */
 function bitrate() {
 	return Math.round(500 * Math.pow(2, Number($("bitrate").value) / 10));
 }
