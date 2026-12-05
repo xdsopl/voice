@@ -80,7 +80,8 @@ README.md for usage and how it works.
   16000 Hz, coded at 1200 bits per second by `encode(1200, 0, 1)` of
   `voice_16000.wasm`, as the page saves them, from the recordings again when
   the mix and then the pitch went into the planes of the envelope and when
-  the DCT took the place of the wavelet over the bands, and a
+  the DCT took the place of the wavelet over the bands of the envelope and
+  then came over those of the mix, and a
   third of the author saying "test one two", recorded close with a headset at
   48000 Hz, the voice that showed the warble, coded the same way by
   `voice_48000.wasm`. The page offers them, opens with the first, and
@@ -433,7 +434,8 @@ so code must:
   after a coefficient became significant, gained less than 1%.
 - The format of the coded voice is frozen, until it changes for good. The
   mix and then the pitch went into the bit planes of the envelope, and the
-  DCT took the place of the wavelet over the bands. It has no header, magic or
+  DCT took the place of the wavelet over the bands of the envelope and then
+  came over those of the mix. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
   voicing runs, the means of the pitch and of the mix when a frame is voiced,
@@ -441,7 +443,8 @@ so code must:
   first and the envelope last, in the same bit planes. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
   adapt, the Elias gamma codes, the wavelet over time and its levels, the
-  DCT over the bands and its groups, the order of the
+  DCTs over the bands of the envelope and of the mix and their groups, the
+  order of the
   subbands and of the coefficients within them, their weights, the dead zone,
   the scales of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
   kHz, and frames of 10 ms. The encoder may choose differently within it, as
@@ -506,7 +509,20 @@ so code must:
   envelope, got from 10.1 to 8.9 dB from the original at 500 bits per
   second, 8.5 to 7.0 at 600, 6.3 to 6.0 at 800 and 5.4 to 5.3 at 1000, and
   stayed within a few hundredths at 1200 and 2000, and without noise within
-  about a tenth.
+  about a tenth. Over the seven bands of each frame, the mix goes through
+  an orthonormal DCT-II of its own, after the wavelet over its frames, all
+  of it in one group, so each level over time stays one subband: the level
+  the mix keeps in each band and its slope over the bands go into the
+  first coefficients, where the wavelet over the frames alone left them in
+  all seven bands. Over five recordings of three voices, the decoded mix of
+  voiced frames got from 2.42 to 2.11 tenths RMS from the analyzed one at
+  500 bits per second, 1.87 to 1.49 at 800, 1.55 to 1.28 at 1200 and 1.08
+  to 0.97 at 2000, never further on any of them, the envelope stayed within
+  a few hundredths, and the synthesis sounded at times much cleaner. In
+  groups of 2, 2 and 3 or of 1, 1, 2 and 3, coarse first, the mix stayed
+  about as close and the envelope over loud frames got up to 0.4 dB further
+  at 300 to 600 bits per second, more subbands costing more bits to skip
+  their planes and to learn their contexts.
 - The harmonics all derive from one phasor at the pitch, kept on the unit
   circle, times a fixed random phase per harmonic, so they stay coherent, a
   change of pitch can't break the phase, and the waveform doesn't peak as a

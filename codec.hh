@@ -58,15 +58,20 @@ struct Codec
 	int images, image_start[3], image_frames[3], image_width[3];
 	// an impulse through the inverse wavelet, and the norm of what comes out at each level, the lowpass first
 	value impulse[frames_max], response[frames_max], norms[32];
-	// the orthonormal DCT-II over the bands of the envelope, coefficient k of band i at k * bands + i
-	value basis[bands * bands];
+	// the orthonormal DCT-II over the bands of the envelope and over those of the mix, coefficient k of band i of n
+	// at k * n + i
+	value basis[bands * bands], mix_basis[mix_width * mix_width];
 
+	static void dct_basis(value *m, int n)
+	{
+		for (int k = 0; k < n; ++k)
+			for (int i = 0; i < n; ++i)
+				m[k * n + i] = std::sqrt(value(k ? 2 : 1) / n) * DSP::UnitCircle<value>::cos((2 * i + 1) * k % (4 * n), 4 * n);
+	}
 	Codec()
 	{
-		for (int k = 0; k < bands; ++k)
-			for (int i = 0; i < bands; ++i)
-				basis[k * bands + i] = std::sqrt(value(k ? 2 : 1) / bands) *
-					DSP::UnitCircle<value>::cos((2 * i + 1) * k % (4 * bands), 4 * bands);
+		dct_basis(basis, bands);
+		dct_basis(mix_basis, mix_width);
 	}
 
 	// the levels of the wavelet over n samples, and for each sample at which level it became highpass, zero for the lowpass
@@ -84,7 +89,7 @@ struct Codec
 	}
 	// the groups of the DCT over the bands of the envelope, the coarsest 2 coefficients at zero, then from the finest
 	// half at one, a quarter at two and so on, as the levels of the wavelet are, returns the number of groups after
-	// the first, none for the mix and the pitch, which have no transform over their bands
+	// the first, none for the mix, whose DCT stays in one group, and the pitch, which has a single band
 	static int groups(int *group, int W)
 	{
 		for (int i = 0; i < W; ++i)
@@ -179,20 +184,22 @@ struct Codec
 		}
 		start[subbands] = pos;
 	}
-	// the DCT of the bands of a frame of the envelope, or back
-	void dct(value *row, bool back)
+	// the DCT of the n bands of a frame of the envelope or of the mix, or back
+	void dct(value *row, int n, bool back)
 	{
+		const value *m = n == bands ? basis : mix_basis;
 		value out[bands];
-		for (int k = 0; k < bands; ++k) {
+		for (int k = 0; k < n; ++k) {
 			value sum = 0;
-			for (int i = 0; i < bands; ++i)
-				sum += (back ? basis[i * bands + k] : basis[k * bands + i]) * row[i];
+			for (int i = 0; i < n; ++i)
+				sum += (back ? m[i * n + k] : m[k * n + i]) * row[i];
 			out[k] = sum;
 		}
-		for (int k = 0; k < bands; ++k)
+		for (int k = 0; k < n; ++k)
 			row[k] = out[k];
 	}
 	// the wavelet over the frames of each of the W bands, then the DCT over the bands of each frame of the envelope
+	// and of the mix
 	void forward(value *img, int frames, int W)
 	{
 		for (int b = 0; b < W; ++b) {
@@ -202,15 +209,15 @@ struct Codec
 					img[t * W + b] = line[t];
 			}
 		}
-		if (W == bands)
+		if (W == bands || W == mix_width)
 			for (int t = 0; t < frames; ++t)
-				dct(img + t * W, false);
+				dct(img + t * W, W, false);
 	}
 	void inverse(value *img, int frames, int W)
 	{
-		if (W == bands)
+		if (W == bands || W == mix_width)
 			for (int t = 0; t < frames; ++t)
-				dct(img + t * W, true);
+				dct(img + t * W, W, true);
 		int sizes[32], count;
 		for (int b = 0; b < W; ++b) {
 			count = 0;
