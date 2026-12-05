@@ -385,8 +385,8 @@ so code must:
   branches do, did as well with a window of 256, worse with 64, and needs
   the window per context. Whether a coefficient becomes significant takes
   the context of how many of its neighbours before it in time and frequency
-  already are, its sign the sign of such a neighbour, and a change of pitch
-  the sign of the change before. Against run lengths and Rice codes, this
+  already are, and its sign the sign of such a neighbour, in contexts of
+  its own for each image. Against run lengths and Rice codes, this
   takes 8 to 14% fewer bytes for the same coefficients, more at coarse steps
   where the pitch weighs more, and gets the spectra about 0.1 to 0.3 dB
   closer at the same bitrate. Without skipping the empty planes of each
