@@ -40,6 +40,9 @@ struct Codec
 	// the mix in tenths of the power, as a change of a tenth at a share of a half changes the harmonics and the noise
 	// by about a dB, so it is coded on the scale of the envelope in dB, with the same steps, and its mean as a whole number
 	static constexpr value mix_scale = 10;
+	// the envelope in steps this many times as large as those of the pitch and the mix, so its bit planes come two
+	// later: its bins take so many bits per plane that the pitch and the mix got too few planes before the cut
+	static constexpr value envelope_scale = 4;
 	static const int bytes_max = 1 << 20;
 	uint8_t data[bytes_max];
 	value temp[coefs_max], line[frames_max];
@@ -143,6 +146,8 @@ struct Codec
 						// the finest changes over time are heard the least
 						weight[pos] = ft == tl && tl ? 2 : ft == tl - 1 && tl > 1 ? value(1.41421356237309504880) : 1;
 						weight[pos] /= norms[time[t]] * band_norms[b];
+						if (W == bands)
+							weight[pos] *= envelope_scale;
 						++pos;
 					}
 				}

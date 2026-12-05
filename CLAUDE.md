@@ -325,8 +325,9 @@ so code must:
   quiet unvoiced frames next to voiced ones, whose 40 ms still hold the
   harmonics of their neighbour, now come out voiced: their noise keeps
   those peaks. Coded whole in quarters of a dB, the noise of unvoiced
-  frames takes many bytes, about 160 kbit/s on the synthetic voice of
-  `check.mjs`: that is the near lossless end, which the bit planes cut.
+  frames takes many bytes, about 90 kbit/s on the synthetic voice of
+  `check.mjs` in the steps of the envelope, a dB: that is the near lossless
+  end, which the bit planes cut.
 - To compare envelopes, synthesize a few voices, low and high, and compare
   the spectra of synthesis and original over the loud frames, smoothed over
   about 140 Hz in power, not in dB: noise shows several dB lower than a tone
@@ -394,7 +395,21 @@ so code must:
   the norm of a coefficient of one there, and each level over time by that
   of the one in the middle of the level, as only a few near the ends differ
   and those over all frames would take too long. So a bit plane weighs the
-  same in every subband, and in the pitch, the mix and the envelope alike.
+  same in every subband, and in the pitch and the mix alike, while the
+  envelope counts in steps `envelope_scale`, 4, times as large: its 639
+  bins per frame take so many bits per plane that every bitrate from 500
+  to 2000 bits per second cut within the same one or two planes, and the
+  pitch and the mix, in the same planes before it, got only those above
+  the cut, the pitch 39 to 121 cents RMS off at 500 bits per second and
+  16 to 37 at 2000, where the 32 smooth bands left it 16 to 37 and 7 to
+  13. Two planes later, over six recordings of five voices, the pitch came
+  out as with the 32 bands on two of them and up to a plane coarser on the
+  others, the spectra of the synthesis 0.2 to 0.6 dB closer to the
+  original at 1200 and 2000 bits per second on five of them, and at 500
+  0.1 to 0.4 dB closer to 0.35 further, 2.3 further on the shortest,
+  while the harmonics came out 0.2 to 1.5 dB further than with the 32
+  bands. Twice as large left the pitch too coarse, eight times made the
+  spectra up to 0.6 dB further at 500 bits per second.
   On three voices, this got the spectra 0.1 to 0.7 dB closer at 400 to 800
   bits per second and stayed within a few hundredths above, and the norm of
   each coefficient over time as well did about the same. The finest subband over time
@@ -446,7 +461,8 @@ so code must:
   first and the envelope last, in the same bit planes. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
   adapt, the Elias gamma codes, the wavelet and its levels, the order of the
-  subbands and of the coefficients within them, their weights, the dead zone,
+  subbands and of the coefficients within them, their weights, the scale of
+  the envelope, the dead zone,
   the scales of the pitch and of the mix, the 639 bins of the envelope and the
   8 mix bands up to 8 kHz, and frames of 10 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
