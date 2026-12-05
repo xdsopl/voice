@@ -79,7 +79,8 @@ README.md for usage and how it works.
 - `examples/`: recordings of the author: two as Rick and as a robot, at
   16000 Hz, coded at 1200 bits per second by `encode(1200, 0, 1)` of
   `voice_16000.wasm`, as the page saves them, from the recordings again when
-  the mix and then the pitch went into the planes of the envelope, and a
+  the mix and then the pitch went into the planes of the envelope and when
+  the DCT took the place of the wavelet over the bands, and a
   third of the author saying "test one two", recorded close with a headset at
   48000 Hz, the voice that showed the warble, coded the same way by
   `voice_48000.wasm`. The page offers them, opens with the first, and
@@ -348,10 +349,24 @@ so code must:
   At quarters of a semitone, the changes are the voice moving, not the
   tracker jittering. The envelope minus its mean,
   rounded to a dB, goes through the CDF 9/7 wavelet over the frames of each
-  band and then over the bands of each frame, while there are at least eight,
-  a tensor product: the changes over time and over frequency differ too
-  much in scale for the square subbands of an image, which cost about 10%
-  more. The coefficients, in steps of a quarter dB with a dead zone around
+  band, while there are at least eight, and then through an orthonormal
+  DCT-II over the 32 bands of each frame, a tensor product: the changes over
+  time and over frequency differ too much in scale for the square subbands
+  of an image, which cost about 10% more, and mixing them would morph
+  between events. The DCT packs the smooth envelope over the bands, as a
+  cepstrum does, into fewer coefficients than three levels of the wavelet,
+  whose lowpass of four bands left the slow curvature to the highpass. Its
+  coefficients go in groups of 2, 2, 4, 8 and 16, coarse first, as the
+  levels of the wavelet did: against the wavelet over the bands, over five
+  recordings of three voices, the envelope over loud frames got 0.2 to 0.8
+  dB closer at 500 bits per second on four of them, 0.07 further on one,
+  mostly 0.1 to 0.2 closer at 800 and 1200, up to 0.4 on one and 0.08
+  further on another, and within about a tenth at 2000, and it sounded
+  better at 500. Groups of 4, 4, 8 and 16 were a little worse. Coded whole,
+  it takes 0.2 to 1.3% more bytes at a quarter dB on speech, 11% more on
+  the synthetic voice of `check.mjs`, and 0.2 to 6% fewer at 1 to 4 dB. At the formants it is about
+  as good as the wavelet, so the postfilter is as needed. The basis comes
+  from `DSP::UnitCircle`, as the module has no `cos`. The coefficients, in steps of a quarter dB with a dead zone around
   zero, go in bit planes from the most significant down, each plane through
   all subbands from coarse to fine, as in xdsopl/dwt: whether each
   coefficient becomes significant, with its sign when it does, then a bit
@@ -359,9 +374,8 @@ so code must:
   largest coefficient. Cutting this anywhere is what sets the bitrate,
   so the decoder gets the coarse envelope first. A step of each subband
   counts as large as it comes out of the inverse wavelet, which keeps the
-  subbands at about 0.8 to 1.3 by itself: each band of the frequencies by
-  the norm of a coefficient of one there, and each level over time by that
-  of the one in the middle of the level, as only a few near the ends differ
+  subbands at about 0.8 to 1.3 by itself, while the DCT keeps them all at
+  one: each level over time by the norm of a coefficient of one in the middle of the level, as only a few near the ends differ
   and those over all frames would take too long. So a bit plane weighs the
   same in every subband, and in the pitch, the mix and the envelope alike.
   On three voices, this got the spectra 0.1 to 0.7 dB closer at 400 to 800
@@ -391,12 +405,14 @@ so code must:
   800, 5.0 to 2.7 at 1200 and 3.2 to 2.3 at 2000, the error at the peaks
   from 7.4 to 7.2, 5.5 to 5.3, 4.2 to 4.0 and 3.0 to 2.8 dB RMS, and the
   error over all bands from 5.5 to 5.7, 4.1 to 4.4, 3.2 to 3.4 and 2.3 to
-  2.4. With a DCT over the bands in place of the wavelet, a gain of 1.75
-  sounded better than 1 and 1.3 at 500 and 800 bits per second, and than
-  keeping the power of each frame, which made the peaks worse, and the
-  wavelet measured the same. There, coarser steps for the finer ripple over
-  the bands, unlike those over time, flattened the formants more and
-  sounded worse.
+  2.4, measured with the wavelet over the bands, before the DCT, which
+  measured the same. With the DCT, a gain of 1.75 sounded better than 1 and
+  1.3 at 500 and 800 bits per second, and than keeping the power of each
+  frame, which made the peaks worse. Coarser steps for the finer
+  coefficients of the DCT, the square root of two for the finest 16 or that
+  and twice for the 8 before, unlike those over time, flattened the formants
+  more and sounded worse: they carry the sharpness of the formants, not
+  ripple that isn't heard.
 - The whole stream goes through one binary arithmetic coder, with 16
   bits of range as in the arithmetic branches of xdsopl/dwt, each bit in a
   context of its own kind. Integers are Elias gamma codes of one more, the
@@ -416,14 +432,16 @@ so code must:
   contexts, by more neighbours, by the finest subbands or for the first bit
   after a coefficient became significant, gained less than 1%.
 - The format of the coded voice is frozen, until it changes for good. The
-  mix and then the pitch went into the bit planes of the envelope. It has no header, magic or
+  mix and then the pitch went into the bit planes of the envelope, and the
+  DCT took the place of the wavelet over the bands. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
   voicing runs, the means of the pitch and of the mix when a frame is voiced,
   the mean of the envelope, and then the images of all three, the pitch
   first and the envelope last, in the same bit planes. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
-  adapt, the Elias gamma codes, the wavelet and its levels, the order of the
+  adapt, the Elias gamma codes, the wavelet over time and its levels, the
+  DCT over the bands and its groups, the order of the
   subbands and of the coefficients within them, their weights, the dead zone,
   the scales of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
   kHz, and frames of 10 ms. The encoder may choose differently within it, as
