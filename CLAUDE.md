@@ -77,11 +77,12 @@ README.md for usage and how it works.
   acts on the synthesis too, as both go through the decoder. As in ROBUSTO, listen always starts over, with the microphone
   first and then a new audio context, and leaving the page lets go of both.
 - `examples/`: recordings of the author: two as Rick and as a robot, at
-  16000 Hz, coded at 1200 bits per second by `encode(1200, 0, 1)` of
+  16000 Hz, coded at 1200 bits per second by `encode(1200, 0, 0.5)` of
   `voice_16000.wasm`, as the page saves them, from the recordings again when
-  the mix and then the pitch went into the planes of the envelope and when
+  the mix and then the pitch went into the planes of the envelope, when
   the DCT took the place of the wavelet over the bands of the envelope and
-  then came over those of the mix, and a
+  then came over those of the mix, and when half of the noise became the
+  default, and a
   third of the author saying "test one two", recorded close with a headset at
   48000 Hz, the voice that showed the warble, coded the same way by
   `voice_48000.wasm`. The page offers them, opens with the first, and
