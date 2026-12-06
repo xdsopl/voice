@@ -27,7 +27,7 @@ README.md for usage and how it works.
   mix for voiced ones.
 - `codec.hh`: the `Codec` struct, which codes the voicing, the pitch, the mix
   and the envelope of a `Voice` into its `data` in `encode()`, the
-  wavelet coefficients of the mix and of the envelope in bit planes in
+  coefficients of the mix and of the envelope in bit planes in
   `encode_images()`, and gets them back into a
   `Voice` in `decode()`, from as many of the bytes as there are.
 - `cdf97.hh`, `bits.hh`: the CDF 9/7 wavelet by lifting, and the bit writer
@@ -310,7 +310,7 @@ so code must:
   about 1 to 2 dB median against the synthesis from the harmonics
   themselves, more on low voices, and the formants with it. At 32 bands,
   sampling the curve at their centers without the mean was worse at every
-  bitrate, as it aliases: what helps is the resolution, which the wavelet
+  bitrate, as it aliases: what helps is the resolution, which the transform
   then has the levels to pack. It was then the 639 bins of the spectrum
   from 12.5 Hz to 7987.5 Hz, which spent bits on the detail above the
   formants and on the noise of unvoiced frames, and took 115 MB of the
@@ -377,8 +377,9 @@ so code must:
   At quarters of a semitone, the changes are the voice moving, not the
   tracker jittering. The envelope minus its mean,
   rounded to a dB, goes through the CDF 9/7 wavelet over the frames of each
-  band and then over the bands of each frame, while there are at least eight,
-  a tensor product: the changes over time and over frequency differ too
+  band, while there are at least eight, and then an orthonormal DCT-II over
+  the 256 points of each frame, in groups by octaves: the first coefficient
+  alone, then 1, 2 to 3, 4 to 7 and so on up to 128 to 255, a tensor product: the changes over time and over frequency differ too
   much in scale for the square subbands of an image, which cost about 10%
   more. An orthonormal DCT-II over the 32 bands, in groups of 2, 2, 4, 8
   and 16, took the place of the wavelet over the bands for a while: it
@@ -386,20 +387,25 @@ so code must:
   than three levels of the wavelet, and got the spectra of the synthesis
   0.15 to 1 dB closer at 500 bits per second, but only up to about 0.1 at
   1200 and 2000. The codec is to carry what the analysis measures, as it
-  is, and leave all of the rest to the bit planes: given the envelope
-  unsmoothed at 256 points on the mel scale, the wavelet gets more levels
-  and compacted it about as well as the DCT, within about 0.05 dB at 2000
-  bits per second, and sounded more neutral. The coefficients, in steps of a quarter dB with a dead zone around
+  is, and leave all of the rest to the bit planes, so the wavelet came back
+  over the bands without the postfilter, and sounded more neutral. Given the
+  envelope unsmoothed at 256 points on the mel scale, the DCT over them, as
+  the cepstrum does, compacts it more than five levels of the wavelet: at
+  500 bits per second it got the spectra of the synthesis 0.1 to 0.8 dB
+  closer on all six recordings and the harmonics up to 0.5 dB closer on
+  five, at 1200 up to 0.1 closer, and at 2000 within 0.15 either way. The
+  octaves as groups did better than groups from 4 or 16 on. Nothing is
+  smoothed: at the finest planes it is the curve as measured. The coefficients, in steps of a quarter dB with a dead zone around
   zero, go in bit planes from the most significant down, each plane through
   all subbands from coarse to fine, as in xdsopl/dwt: whether each
   coefficient becomes significant, with its sign when it does, then a bit
   more of each that already was. Each subband skips the planes above its
   largest coefficient. Cutting this anywhere is what sets the bitrate,
   so the decoder gets the coarse envelope first. A step of each subband
-  counts as large as it comes out of the inverse wavelet, which keeps the
-  subbands at about 0.8 to 1.3 by itself: each band of the frequencies by
-  the norm of a coefficient of one there, and each level over time by that
-  of the one in the middle of the level, as only a few near the ends differ
+  counts as large as it comes out of the inverse wavelet and the inverse
+  DCT. The DCT is orthonormal, and the wavelet keeps the subbands at about
+  0.8 to 1.3 by itself: each level over time counts by the norm of a
+  coefficient of one in the middle of the level, as only a few near the ends differ
   and those over all frames would take too long. So a bit plane weighs the
   same in every subband, and in the pitch and the mix alike, while the
   envelope counts in steps `envelope_scale`, 4, times as large: its many
@@ -458,14 +464,16 @@ so code must:
 - The format of the coded voice is frozen, until it changes for good. The
   mix and then the pitch went into the bit planes of the envelope, a DCT
   took the place of the wavelet over the bands of the envelope and came over
-  those of the mix, and the wavelet came back without it. It has no header, magic or
+  those of the mix, the wavelet came back without it, and then the DCT came
+  back over the 256 points of the envelope. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
   voicing runs, the means of the pitch and of the mix when a frame is voiced,
   the mean of the envelope, and then the images of all three, the pitch
   first and the envelope last, in the same bit planes. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
-  adapt, the Elias gamma codes, the wavelet and its levels, the order of the
+  adapt, the Elias gamma codes, the wavelet and its levels, the DCT and its
+  groups, the order of the
   subbands and of the coefficients within them, their weights, the scale of
   the envelope, the dead zone,
   the scales of the pitch and of the mix, the 256 points of the envelope and

@@ -1,5 +1,5 @@
 /*
-Lossy coding of the voice: voicing, pitch, the mix and the envelope, whose wavelet coefficients are coded in bit planes
+Lossy coding of the voice: voicing, pitch, the mix and the envelope, whose coefficients after a wavelet over time and a DCT over the envelope are coded in bit planes
 
 Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 */
@@ -10,6 +10,7 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 #include "cdf97.hh"
 #include "bits.hh"
 #include "exp.hh"
+#include "unit_circle.hh"
 
 template <typename value, typename cmplx, int rate>
 struct Codec
@@ -22,8 +23,9 @@ struct Codec
 	static const int mix_width = voice_type::mix_bands - 1;
 	// the pitch, the mix and the envelope, one after the other
 	static const int coefs_max = frames_max * (1 + mix_width + bands);
-	// the wavelet halves the frames and the bands while there are at least twice this many of them
+	// the wavelet halves the frames while there are at least twice this many of them
 	static const int length_min = 4;
+	static_assert((bands & (bands - 1)) == 0, "the DCT over the bands of the envelope groups them by octaves");
 	// the pitch in quarters of a semitone above f0_min, up to f0_max, where the tracker stops, its mean as a whole
 	// number of them, at most pitch_max
 	static const int pitch_steps = 48, pitch_max = 159;
@@ -56,7 +58,18 @@ struct Codec
 	// where each image starts in temp, its frames and its bands
 	int images, image_start[3], image_frames[3], image_width[3];
 	// an impulse through the inverse wavelet, and the norm of what comes out at each level, the lowpass first
-	value impulse[frames_max], response[frames_max], norms[32], band_norms[bands];
+	value impulse[frames_max], response[frames_max], norms[32];
+	// the orthonormal DCT-II over the bands of the envelope, coefficient k of band i at k * bands + i: it compacts
+	// the energy of the curve into its first coefficients, more than the wavelet over the bands did at low rates
+	value basis[bands * bands];
+
+	Codec()
+	{
+		for (int k = 0; k < bands; ++k)
+			for (int i = 0; i < bands; ++i)
+				basis[k * bands + i] = std::sqrt(value(k ? 2 : 1) / bands) *
+					DSP::UnitCircle<value>::cos((2 * i + 1) * k % (4 * bands), 4 * bands);
+	}
 
 	// the levels of the wavelet over n samples, and for each sample at which level it became highpass, zero for the lowpass
 	static int levels(int *level, int n)
@@ -68,6 +81,23 @@ struct Codec
 			++count;
 			for (int i = (m + 1) / 2; i < m; ++i)
 				level[i] = count;
+		}
+		return count;
+	}
+	// the groups of the DCT over the bands of the envelope by octaves, the first coefficient alone at zero, then from
+	// the finest half at one, a quarter at two and so on down to the second, as the levels of the wavelet are, returns
+	// the number of groups after the first, none for the mix and the pitch, which have no transform over their bands
+	static int groups(int *group, int W)
+	{
+		for (int i = 0; i < W; ++i)
+			group[i] = 0;
+		if (W != bands)
+			return 0;
+		int count = 0;
+		for (int m = W; m >= 2; m /= 2) {
+			++count;
+			for (int i = m / 2; i < m; ++i)
+				group[i] = count;
 		}
 		return count;
 	}
@@ -105,8 +135,8 @@ struct Codec
 		}
 	}
 	// the subbands of an image of frames by W at temp + offset after those arranged before, coded in the contexts from
-	// base on, from coarse to fine, each in the order of its frames: first the lowpass in time and frequency, then by the
-	// sum of how far each is from it
+	// base on, from coarse to fine, each in the order of its frames: first the lowpass in time with the first coefficient
+	// of the DCT over the bands, then by the sum of how far each is from it
 	void arrange(int frames, int W, int offset, int base)
 	{
 		if (!images)
@@ -118,12 +148,10 @@ struct Codec
 		int pos = start[subbands];
 		// the levels over time where the coefficients of this image will go
 		int *time = coef + pos, freq[bands];
-		int tl = levels(time, frames), fl = levels(freq, W);
+		int tl = levels(time, frames), fl = groups(freq, W);
 		// so a step of each subband is as large after the inverse wavelet as any other: the bit planes of all of them
-		// weigh the same, which the wavelet doesn't keep by itself, at about 0.8 to 1.3
+		// weigh the same, which the wavelet doesn't keep by itself, at about 0.8 to 1.3, and the DCT does
 		level_norms(norms, time, frames, tl);
-		for (int b = 0; b < W; ++b)
-			band_norms[b] = norm_at(W, b);
 		auto far = [](int level, int count) { return level ? count + 1 - level : 0; };
 		for (int sum = 0; sum <= tl + fl; ++sum) {
 			for (int ft = 0; ft <= tl && ft <= sum; ++ft) {
@@ -145,7 +173,7 @@ struct Codec
 						order[pos] = offset + t * W + b;
 						// the finest changes over time are heard the least
 						weight[pos] = ft == tl && tl ? 2 : ft == tl - 1 && tl > 1 ? value(1.41421356237309504880) : 1;
-						weight[pos] /= norms[time[t]] * band_norms[b];
+						weight[pos] /= norms[time[t]];
 						if (W == bands)
 							weight[pos] *= envelope_scale;
 						++pos;
@@ -155,7 +183,20 @@ struct Codec
 		}
 		start[subbands] = pos;
 	}
-	// the wavelet over the frames of each of the W bands, then over the bands of each frame
+	// the DCT of the bands of a frame of the envelope, or back
+	void dct(value *row, bool back)
+	{
+		value out[bands];
+		for (int k = 0; k < bands; ++k) {
+			value sum = 0;
+			for (int i = 0; i < bands; ++i)
+				sum += (back ? basis[i * bands + k] : basis[k * bands + i]) * row[i];
+			out[k] = sum;
+		}
+		for (int k = 0; k < bands; ++k)
+			row[k] = out[k];
+	}
+	// the wavelet over the frames of each of the W bands, then the DCT over the bands of each frame of the envelope
 	void forward(value *img, int frames, int W)
 	{
 		for (int b = 0; b < W; ++b) {
@@ -165,29 +206,16 @@ struct Codec
 					img[t * W + b] = line[t];
 			}
 		}
-		for (int t = 0; t < frames; ++t) {
-			value *row = img + t * W;
-			for (int n = W; n >= 2 * length_min; n = (n + 1) / 2) {
-				cdf97(line, row, n, 1, 1);
-				for (int b = 0; b < n; ++b)
-					row[b] = line[b];
-			}
-		}
+		if (W == bands)
+			for (int t = 0; t < frames; ++t)
+				dct(img + t * W, false);
 	}
 	void inverse(value *img, int frames, int W)
 	{
+		if (W == bands)
+			for (int t = 0; t < frames; ++t)
+				dct(img + t * W, true);
 		int sizes[32], count;
-		for (int t = 0; t < frames; ++t) {
-			value *row = img + t * W;
-			count = 0;
-			for (int n = W; n >= 2 * length_min; n = (n + 1) / 2)
-				sizes[count++] = n;
-			while (count--) {
-				icdf97(line, row, sizes[count], 1, 1);
-				for (int b = 0; b < sizes[count]; ++b)
-					row[b] = line[b];
-			}
-		}
 		for (int b = 0; b < W; ++b) {
 			count = 0;
 			for (int n = frames; n >= 2 * length_min; n = (n + 1) / 2)
