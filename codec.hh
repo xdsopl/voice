@@ -248,8 +248,9 @@ struct Codec
 		pitch_level_ctx = voiced_ctx + ACBase::number_contexts,
 		head_ctx = pitch_level_ctx + ACBase::signed_contexts,
 		level_ctx = head_ctx + ACBase::number_contexts,
-		skip_ctx = level_ctx + ACBase::signed_contexts,
-		mix_level_ctx = skip_ctx + ACBase::number_contexts,
+		// whether a subband that hasn't started yet starts in this plane
+		start_ctx = level_ctx + ACBase::signed_contexts,
+		mix_level_ctx = start_ctx + 1,
 		contexts = mix_level_ctx + ACBase::signed_contexts
 	};
 	typedef ACWriter<contexts> ac_writer;
@@ -360,14 +361,17 @@ struct Codec
 				++sub_planes[s];
 			planes = std::max(planes, sub_planes[s]);
 		}
-		// the planes of all, then how many fewer each subband has, which it skips
+		// the planes of all, then in each plane, for each subband that hasn't started yet, whether it starts there:
+		// the planes above its largest coefficient it skips, and those below the cut cost nothing
 		ac->put_number(planes, head_ctx);
-		for (int s = 0; s < subbands; ++s)
-			ac->put_number(planes - sub_planes[s], skip_ctx);
-		for (int plane = planes - 1; plane >= 0; --plane)
-			for (int s = 0; s < subbands; ++s)
+		for (int plane = planes - 1; plane >= 0; --plane) {
+			for (int s = 0; s < subbands; ++s) {
+				if (plane + 1 >= sub_planes[s] && ac->put(plane + 1 == sub_planes[s], start_ctx))
+					return false;
 				if (plane < sub_planes[s] && encode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, sub_base[s]))
 					return false;
+			}
+		}
 		return true;
 	}
 	// the images of encode_images() back into temp, as much of them as there is, returns false when the head is incomplete
@@ -381,17 +385,22 @@ struct Codec
 			coef[i] = 0;
 		// how many planes each subband lacks, when the data ends early, and where within the subband it ended:
 		// in the plane of the cut, those significant before it and from cut on lack one plane more
+		// a subband that hasn't started has no planes yet, and none if the data ends before it does
 		int missing[subbands_max], cut_band = -1, cut = 0;
-		for (int s = 0; s < subbands; ++s) {
-			int skip = ac->get_number(skip_ctx);
-			if (skip < 0 || skip > planes)
-				return false;
-			missing[s] = sub_planes[s] = planes - skip;
-		}
+		for (int s = 0; s < subbands; ++s)
+			missing[s] = sub_planes[s] = 0;
 		for (int plane = planes - 1, done = 0; plane >= 0 && !done; --plane) {
 			for (int s = 0; s < subbands; ++s) {
-				if (plane >= sub_planes[s])
-					continue;
+				if (!sub_planes[s]) {
+					int starts = ac->get(start_ctx);
+					if (starts < 0) {
+						done = 1;
+						break;
+					}
+					if (!starts)
+						continue;
+					sub_planes[s] = plane + 1;
+				}
 				missing[s] = plane;
 				if (decode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, sub_base[s], &cut)) {
 					cut_band = s;
@@ -400,6 +409,13 @@ struct Codec
 				}
 			}
 		}
+		// there are as many planes as the largest coefficient has, so a subband starts in the first: what no encoder
+		// writes, such as the start of a WAV file, mostly fails that, as does data that ends before it
+		int top = 0;
+		for (int s = 0; s < subbands; ++s)
+			top = std::max(top, sub_planes[s]);
+		if (top != planes)
+			return false;
 		for (int s = 0; s < subbands; ++s) {
 			// the middle of what is left unknown, a little less, as the coefficients are more likely smaller
 			value bias = value(0.375) * (1 << missing[s]);
@@ -538,7 +554,8 @@ struct Codec
 			arrange(frames, 1, 0, pitch_ctx);
 			arrange(voiced, mix_width, frames, mix_ctx);
 		}
-		if (!ac.get_signed(&level, level_ctx) || level < envelope_min || level > envelope_max)
+		// without frames, the encoder takes the mean of the envelope as zero
+		if (!ac.get_signed(&level, level_ctx) || level < envelope_min || level > envelope_max || (!frames && level))
 			return false;
 		arrange(frames, bands, (voiced ? frames : 0) + mixes, 0);
 		if (!decode_images(&ac, step))

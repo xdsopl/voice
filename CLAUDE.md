@@ -373,7 +373,16 @@ so code must:
   all subbands from coarse to fine, as in xdsopl/dwt: whether each
   coefficient becomes significant, with its sign when it does, then a bit
   more of each that already was. Each subband skips the planes above its
-  largest coefficient. Cutting this anywhere is what sets the bitrate,
+  largest coefficient: in each plane, each subband that hasn't started yet
+  takes a bit in a context of its own, whether it starts there. The number
+  of planes of each subband, which went before all planes as Elias gamma
+  codes, came to about 225 to 340 bits before the adaptive contexts,
+  whatever the bitrate, against the 608 bits of the shortest recording,
+  1.2 seconds, at 500 bits per second, while the start bits below the cut
+  cost nothing: on the shortest, the spectra came from 6.48 to 5.93 dB from
+  the original at 500 and from 4.69 to 4.66 at 1200, on the other five
+  within 0.01 dB or up to 0.07 closer at 500 and the same above. The pitch
+  and the mix come first in each plane, so they decoded the same. Cutting this anywhere is what sets the bitrate,
   so the decoder gets the coarse envelope first. A step of each subband
   counts as large as it comes out of the inverse wavelet, which keeps the
   subbands at about 0.8 to 1.3 by itself, while the DCT keeps them all at
@@ -436,12 +445,16 @@ so code must:
 - The format of the coded voice is frozen, until it changes for good. The
   mix and then the pitch went into the bit planes of the envelope, and the
   DCT took the place of the wavelet over the bands of the envelope and then
-  came over those of the mix. It has no header, magic or
+  came over those of the mix, and the start of each subband went into
+  the planes. The examples of the format before the start bits
+  decode to something else rather than being refused: without the numbers
+  of planes, little of a stream can be wrong. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
   voicing runs, the means of the pitch and of the mix when a frame is voiced,
-  the mean of the envelope, and then the images of all three, the pitch
-  first and the envelope last, in the same bit planes. Don't change what
+  the mean of the envelope, the number of planes, and then the images of all
+  three, the pitch first and the envelope last, in the same bit planes, with
+  the bit of each subband that hasn't started yet before it in each plane. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
   adapt, the Elias gamma codes, the wavelet over time and its levels, the
   DCTs over the bands of the envelope and of the mix and their groups, the
@@ -454,7 +467,10 @@ so code must:
   writes: a mean of the pitch outside 0 to 159 quarters of a semitone, 50 to
   497.6 Hz, and keeps the pitch within 50 to 500 Hz, a mean of the mix
   outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB, a step
-  above 400 quarters or more than 28 planes, and keeps the envelope within
+  above 400 quarters or more than 28 planes, planes of which no subband
+  starts in the first, a mean of the envelope other than zero without
+  frames, as the encoder takes the mean of none as zero, and keeps the
+  envelope within
   -300 to 100 dB, which the encoder clamps it to. Real voices stay within
   about -230 to -10 dB, digital silence at the bottom, so this changed no
   byte they coded to. As the format has its bands up to 8 kHz, the codec
