@@ -39,6 +39,8 @@ struct Codec
 	static constexpr value envelope_min = -300, envelope_max = 100;
 	// at most this many quarters of a dB as the step of the envelope
 	static const int quarter_max = 400;
+	// at most this many bit planes, as the magnitudes have the bits below ref_mask
+	static const int planes_max = 28;
 	// the postfilter of the decoder expands the envelope around its mean over this many bands to either side
 	static const int postfilter_half = 2;
 	// the mix in tenths of the power, as a change of a tenth at a share of a half changes the harmonics and the noise
@@ -245,16 +247,38 @@ struct Codec
 		pitch_ctx = mix_ctx + image_contexts,
 		unvoiced_ctx = pitch_ctx + image_contexts,
 		voiced_ctx = unvoiced_ctx + ACBase::number_contexts,
-		pitch_level_ctx = voiced_ctx + ACBase::number_contexts,
-		head_ctx = pitch_level_ctx + ACBase::signed_contexts,
-		level_ctx = head_ctx + ACBase::number_contexts,
+		head_ctx = voiced_ctx + ACBase::number_contexts,
 		// whether a subband that hasn't started yet starts in this plane
-		start_ctx = level_ctx + ACBase::signed_contexts,
-		mix_level_ctx = start_ctx + 1,
-		contexts = mix_level_ctx + ACBase::signed_contexts
+		start_ctx = head_ctx + ACBase::number_contexts,
+		contexts = start_ctx + 1
 	};
 	typedef ACWriter<contexts> ac_writer;
 	typedef ACReader<contexts> ac_reader;
+	// the bits a number from 0 to max takes, as the fields of the head whose limits the format knows take that many,
+	// each as likely, where an Elias gamma code took 10 to 30 bits more of the head
+	static constexpr int bits_for(int max)
+	{
+		return max ? 1 + bits_for(max >> 1) : 0;
+	}
+	static int put_fixed(ac_writer *ac, int val, int max)
+	{
+		for (int i = bits_for(max) - 1; i >= 0; --i)
+			if (ac->put_raw((val >> i) & 1))
+				return -1;
+		return 0;
+	}
+	// the number, or -1 when the data ends or it is above max
+	static int get_fixed(ac_reader *ac, int max)
+	{
+		int val = 0;
+		for (int i = bits_for(max) - 1; i >= 0; --i) {
+			int bit = ac->get_raw();
+			if (bit < 0)
+				return -1;
+			val = (val << 1) | bit;
+		}
+		return val > max ? -1 : val;
+	}
 	static int significance(const int *val, int i, int w)
 	{
 		int known = sig_mask | ref_mask;
@@ -363,7 +387,7 @@ struct Codec
 		}
 		// the planes of all, then in each plane, for each subband that hasn't started yet, whether it starts there:
 		// the planes above its largest coefficient it skips, and those below the cut cost nothing
-		ac->put_number(planes, head_ctx);
+		put_fixed(ac, planes, planes_max);
 		for (int plane = planes - 1; plane >= 0; --plane) {
 			for (int s = 0; s < subbands; ++s) {
 				if (plane + 1 >= sub_planes[s] && ac->put(plane + 1 == sub_planes[s], start_ctx))
@@ -377,9 +401,8 @@ struct Codec
 	// the images of encode_images() back into temp, as much of them as there is, returns false when the head is incomplete
 	bool decode_images(ac_reader *ac, value step)
 	{
-		int planes = ac->get_number(head_ctx);
-		// the magnitudes have the bits below ref_mask
-		if (planes < 0 || planes > 28)
+		int planes = get_fixed(ac, planes_max);
+		if (planes < 0)
 			return false;
 		for (int i = 0; i < start[subbands]; ++i)
 			coef[i] = 0;
@@ -441,7 +464,7 @@ struct Codec
 		int quarter = std::min(std::max(int(4 * step + value(0.5)), 1), quarter_max);
 		step = value(quarter) / 4;
 		// the frames of 10 ms, which mean the same at every rate, so the voice decodes at any of them
-		ac.put_number(frames, head_ctx);
+		put_fixed(&ac, frames, frames_max);
 		ac.put_number(quarter, head_ctx);
 		// the voicing as alternating runs, starting with an unvoiced one
 		int voiced = 0;
@@ -490,8 +513,8 @@ struct Codec
 			}
 			int pitch_level = std::min(std::max(int(std::nearbyint(pitch_mean / voiced)), 0), pitch_max);
 			int mix_level = std::min(std::max(int(std::nearbyint(mix_mean / mixes)), 0), int(mix_scale));
-			ac.put_signed(pitch_level, pitch_level_ctx);
-			ac.put_signed(mix_level, mix_level_ctx);
+			put_fixed(&ac, pitch_level, pitch_max);
+			put_fixed(&ac, mix_level, int(mix_scale));
 			for (int i = 0; i < frames; ++i)
 				pit[i] = pitch_scale * (pit[i] - pitch_level);
 			for (int i = 0; i < mixes; ++i)
@@ -504,7 +527,7 @@ struct Codec
 		for (int i = 0; i < coefs; ++i)
 			mean += env[i] = std::min(std::max(voice.envelope[i], envelope_min), envelope_max);
 		int level = int(std::nearbyint(mean / std::max(coefs, 1)));
-		ac.put_signed(level, level_ctx);
+		put_fixed(&ac, level - int(envelope_min), int(envelope_max - envelope_min));
 		for (int i = 0; i < coefs; ++i)
 			env[i] -= level;
 		arrange(frames, bands, (voiced ? frames : 0) + mixes, 0);
@@ -518,8 +541,8 @@ struct Codec
 	{
 		BitReader bits(data, std::min(bytes, bytes_max));
 		ac_reader ac(&bits);
-		int frames = ac.get_number(head_ctx), quarter = ac.get_number(head_ctx);
-		if (frames < 0 || frames > frames_max || quarter < 1 || quarter > quarter_max)
+		int frames = get_fixed(&ac, frames_max), quarter = frames < 0 ? -1 : ac.get_number(head_ctx);
+		if (frames < 0 || quarter < 1 || quarter > quarter_max)
 			return false;
 		value step = value(quarter) / 4;
 		// as long as the last frame reaches, up to the sample before the center of the next
@@ -548,14 +571,19 @@ struct Codec
 		int mixes = voiced * mix_width, pitch_level = 0, mix_level = 0, level;
 		images = 0;
 		if (voiced) {
-			if (!ac.get_signed(&pitch_level, pitch_level_ctx) || pitch_level < 0 || pitch_level > pitch_max ||
-					!ac.get_signed(&mix_level, mix_level_ctx) || mix_level < 0 || mix_level > mix_scale)
+			pitch_level = get_fixed(&ac, pitch_max);
+			mix_level = pitch_level < 0 ? -1 : get_fixed(&ac, int(mix_scale));
+			if (mix_level < 0)
 				return false;
 			arrange(frames, 1, 0, pitch_ctx);
 			arrange(voiced, mix_width, frames, mix_ctx);
 		}
 		// without frames, the encoder takes the mean of the envelope as zero
-		if (!ac.get_signed(&level, level_ctx) || level < envelope_min || level > envelope_max || (!frames && level))
+		level = get_fixed(&ac, int(envelope_max - envelope_min));
+		if (level < 0)
+			return false;
+		level += int(envelope_min);
+		if (!frames && level)
 			return false;
 		arrange(frames, bands, (voiced ? frames : 0) + mixes, 0);
 		if (!decode_images(&ac, step))

@@ -426,9 +426,19 @@ so code must:
   ripple that isn't heard.
 - The whole stream goes through one binary arithmetic coder, with 16
   bits of range as in the arithmetic branches of xdsopl/dwt, each bit in a
-  context of its own kind. Integers are Elias gamma codes of one more, the
-  unary length in contexts by its position and the bits after it as they
-  are. The probability of a context moves a 32nd of the way to each bit, in
+  context of its own kind. The fields of the head whose limits the format
+  knows take as many bits as their largest value needs, each as likely:
+  the number of frames 13, up to 6001, the means of the pitch 8 and of the
+  mix 4, the mean of the envelope 9, from -300 to 100 dB, and the number of
+  planes 5, up to 28. As Elias gamma codes, they took 2 to 4 bytes more of
+  each of six recordings, which moved the spectra by up to 0.1 dB at 500
+  bits per second on the shortest, 0.03 on another and at most 0.02 on the
+  rest. Other integers, the step and the voicing runs, are Elias gamma
+  codes of one more, the unary length in contexts by its position and the
+  bits after it as they are: the step, always one, takes 3 bits that way,
+  and the runs, mostly short, fewer than fixed widths would. Contexts for
+  the bits after the length of the runs saved less than a bit on each of
+  six recordings, as there are only 9 to 82 runs to learn from. The probability of a context moves a 32nd of the way to each bit, in
   steps of 1/4096: counting the zeros over a window of 64 or 256 bits, as the
   branches do, did as well with a window of 256, worse with 64, and needs
   the window per context. Whether a coefficient becomes significant takes
@@ -445,18 +455,20 @@ so code must:
 - The format of the coded voice is frozen, until it changes for good. The
   mix and then the pitch went into the bit planes of the envelope, and the
   DCT took the place of the wavelet over the bands of the envelope and then
-  came over those of the mix, and the start of each subband went into
-  the planes. The examples of the format before the start bits
+  came over those of the mix, the start of each subband went into
+  the planes, and the head took fixed widths. The examples of the format before the start bits
   decode to something else rather than being refused: without the numbers
-  of planes, little of a stream can be wrong. It has no header, magic or
+  of planes, little of a stream can be wrong, while those of the head
+  before fixed widths are refused. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
   frames and the step of the envelope in quarters of a dB, always one, the
   voicing runs, the means of the pitch and of the mix when a frame is voiced,
-  the mean of the envelope, the number of planes, and then the images of all
+  the mean of the envelope, the number of planes, the fields of fixed width
+  among them as above, and then the images of all
   three, the pitch first and the envelope last, in the same bit planes, with
   the bit of each subband that hasn't started yet before it in each plane. Don't change what
   the encoder writes or how the decoder reads it: the contexts and how they
-  adapt, the Elias gamma codes, the wavelet over time and its levels, the
+  adapt, the Elias gamma codes, the widths of the fields of the head, the wavelet over time and its levels, the
   DCTs over the bands of the envelope and of the mix and their groups, the
   order of the
   subbands and of the coefficients within them, their weights, the dead zone,
@@ -464,7 +476,7 @@ so code must:
   kHz, and frames of 10 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
   bias of what it lacks or the synthesis. The decoder refuses what no encoder
-  writes: a mean of the pitch outside 0 to 159 quarters of a semitone, 50 to
+  writes: more than 6001 frames, a mean of the pitch outside 0 to 159 quarters of a semitone, 50 to
   497.6 Hz, and keeps the pitch within 50 to 500 Hz, a mean of the mix
   outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB, a step
   above 400 quarters or more than 28 planes, planes of which no subband
