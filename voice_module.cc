@@ -45,7 +45,7 @@ float spectrogram_range() { return voice_type::spec_range; }
 __attribute__((visibility("default")))
 int band_count() { return voice_type::bands; }
 
-/* the frequencies of the envelope in Hz, the bins of the spectrum from the first on */
+/* the frequencies of the envelope in Hz, at equal distances on the mel scale */
 __attribute__((visibility("default")))
 float *band_centers() { return voice.band_center; }
 

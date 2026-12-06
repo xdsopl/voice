@@ -291,43 +291,49 @@ so code must:
   frame, the parameters a codec would send, so it hears what a codec of them could at
   best. The harmonics, the energy and the spectrogram are for the views and
   for measuring the envelope.
-- The envelope has `bands` values per frame, 639, at the bins of the
-  spectrum from 12.5 Hz up to 7987.5 Hz, below `band_max`: there is no bin
-  at 8 kHz at 16000 Hz, and the format is the same at every rate. Its unit
-  is the density of the spectrogram: what a bin of noise of that density
+- The envelope has `bands` values per frame, 256, at the centers of bands
+  of equal width on the mel scale from 0 Hz to `band_max`, from about 7 Hz
+  apart at the bottom to about 85 Hz at the top up to 8 kHz. Its unit is
+  the density of the spectrogram: what a bin of noise of that density
   shows. A harmonic of amplitude A at pitch f0 counts as its power spread
   over f0 Hz, `density(f0)` dB above A, so both kinds of frame share one
   envelope, and a synthesis at a lower pitch gets more but smaller
-  harmonics of about the same power. Between the bins, `envelope_at()` is
-  linear in dB.
+  harmonics of about the same power. Between its points, `envelope_at()`
+  is linear in dB on the mel scale.
 - The envelope is what the analysis measures, as it is: a voiced frame the
-  curve through its harmonics, linear in dB, at each bin, an unvoiced one
-  its power spectrum. Nothing smooths it: the codec leaves to its bit
-  planes what of it to keep. It was the mean in dB over 32 bands of equal
-  width on the mel scale, shifted until it had the power of the frame, which
-  lost about 1 to 2 dB median against the synthesis from the harmonics
+  curve through its harmonics, linear in dB, at each point, an unvoiced one
+  its power spectrum, linear in dB between its bins. Nothing smooths it:
+  the codec leaves to its bit planes what of it to keep. Only the whole
+  envelope shifts until it has the power of the frame, as noise read in dB
+  at points further apart than the bins shows about 2.5 dB too low. It was
+  the mean in dB over 32 bands of equal width on the mel scale, which lost
+  about 1 to 2 dB median against the synthesis from the harmonics
   themselves, more on low voices, and the formants with it. At 32 bands,
   sampling the curve at their centers without the mean was worse at every
   bitrate, as it aliases: what helps is the resolution, which the wavelet
-  over the bins then has the levels to pack. Against those 32 bands coded
-  with the DCT, over six recordings of five voices, as analyzed the spectra
-  of the synthesis got 0.7 to 1.6 dB closer to the original and the
-  harmonics within 30 dB of the loudest from about 2 dB RMS to 0.1 to 0.25.
-  Coded, the spectra got 0.02 to 0.64 dB closer at 2000 bits per second,
-  up to 0.58 closer at 1200 and 0.1 further on one, and at 500 from 0.39
-  closer to 1.06 further, on the shortest, while the harmonics came out 0.1
-  to 1.2 dB further at every bitrate: the bins spend bits on the detail
-  above the formants and on the noise of unvoiced frames, which doesn't
-  pack. At 256 points on the mel scale, the harmonics got 0.1 to 0.3 dB
-  closer at 2000 bits per second instead.
-  Analyzed again, the synthesis keeps the energy of the voiced frames
-  within about 0.2 dB, where the 32 bands lost 0.6 to 0.8, while a few
-  quiet unvoiced frames next to voiced ones, whose 40 ms still hold the
-  harmonics of their neighbour, now come out voiced: their noise keeps
-  those peaks. Coded whole in quarters of a dB, the noise of unvoiced
-  frames takes many bytes, about 90 kbit/s on the synthetic voice of
-  `check.mjs` in the steps of the envelope, a dB: that is the near lossless
-  end, which the bit planes cut.
+  then has the levels to pack. It was then the 639 bins of the spectrum
+  from 12.5 Hz to 7987.5 Hz, which spent bits on the detail above the
+  formants and on the noise of unvoiced frames, and took 115 MB of the
+  module at 16000 Hz. Against those, over six recordings of five voices,
+  the 256 points on the mel scale got the harmonics within 30 dB of the
+  loudest 0.1 to 0.9 dB closer at 500 to 2000 bits per second on five of
+  them, and 0.2 closer to 0.3 further on one, the pitch as close or
+  closer, the spectra of the synthesis within about 0.1 dB on three of
+  them and up to 0.6 further on the other three, and as analyzed within
+  0.04 dB. Against the 32 bands coded with
+  the DCT, the spectra got 0.1 to 0.5 dB closer at 2000 bits per second on
+  five of them, within about 0.1 at 1200 but for 0.3 further on the
+  shortest, and 0.05 to 0.5 further at 500, 2.4 on the shortest, while
+  the harmonics came out up to 0.7 dB further but for 0.1 closer at 2000 on
+  two, and as analyzed the spectra 0.7 to 1.6 dB closer and the harmonics
+  from about 2 dB RMS to 0.1 to 0.25. Analyzed again, the synthesis keeps
+  the energy of the voiced frames within about 0.2 dB, where the 32 bands
+  lost 0.6 to 0.8, while a few quiet unvoiced frames next to voiced ones,
+  whose 40 ms still hold the harmonics of their neighbour, now come out
+  voiced: their noise keeps those peaks. Coded whole in quarters of a dB,
+  the noise of unvoiced frames takes many bytes, about 42 kbit/s on the
+  synthetic voice of `check.mjs` in the steps of the envelope, a dB: that
+  is the near lossless end, which the bit planes cut.
 - To compare envelopes, synthesize a few voices, low and high, and compare
   the spectra of synthesis and original over the loud frames, smoothed over
   about 140 Hz in power, not in dB: noise shows several dB lower than a tone
@@ -396,20 +402,19 @@ so code must:
   of the one in the middle of the level, as only a few near the ends differ
   and those over all frames would take too long. So a bit plane weighs the
   same in every subband, and in the pitch and the mix alike, while the
-  envelope counts in steps `envelope_scale`, 4, times as large: its 639
-  bins per frame take so many bits per plane that every bitrate from 500
-  to 2000 bits per second cut within the same one or two planes, and the
-  pitch and the mix, in the same planes before it, got only those above
-  the cut, the pitch 39 to 121 cents RMS off at 500 bits per second and
-  16 to 37 at 2000, where the 32 smooth bands left it 16 to 37 and 7 to
-  13. Two planes later, over six recordings of five voices, the pitch came
-  out as with the 32 bands on two of them and up to a plane coarser on the
-  others, the spectra of the synthesis 0.2 to 0.6 dB closer to the
-  original at 1200 and 2000 bits per second on five of them, and at 500
-  0.1 to 0.4 dB closer to 0.35 further, 2.3 further on the shortest,
-  while the harmonics came out 0.2 to 1.5 dB further than with the 32
-  bands. Twice as large left the pitch too coarse, eight times made the
-  spectra up to 0.6 dB further at 500 bits per second.
+  envelope counts in steps `envelope_scale`, 4, times as large: its many
+  points per frame take so many bits per plane that the pitch and the mix,
+  in the same planes before it, got only the planes above the cut. With
+  the 639 bins of before, every bitrate from 500 to 2000 bits per second
+  cut within the same one or two planes, and the pitch came out 39 to 121
+  cents RMS off at 500 bits per second and 16 to 37 at 2000, where the 32
+  smooth bands left it 16 to 37 and 7 to 13. With the 256 points on the
+  mel scale, two planes later, over six recordings of five voices, the
+  pitch comes out within about a cent of the 32 bands or closer at every
+  bitrate, 6.7 cents instead of 10 to 11 on two of them at 1200, but for
+  43 instead of 37 on the shortest at 500. Steps as large as those of the pitch or twice
+  as large left it one or two planes coarser, while the spectra and the
+  harmonics moved by about 0.1 to 0.4 dB either way.
   On three voices, this got the spectra 0.1 to 0.7 dB closer at 400 to 800
   bits per second and stayed within a few hundredths above, and the norm of
   each coefficient over time as well did about the same. The finest subband over time
@@ -463,8 +468,8 @@ so code must:
   adapt, the Elias gamma codes, the wavelet and its levels, the order of the
   subbands and of the coefficients within them, their weights, the scale of
   the envelope, the dead zone,
-  the scales of the pitch and of the mix, the 639 bins of the envelope and the
-  8 mix bands up to 8 kHz, and frames of 10 ms. The encoder may choose differently within it, as
+  the scales of the pitch and of the mix, the 256 points of the envelope and
+  the 8 mix bands up to 8 kHz, and frames of 10 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
   bias of what it lacks or the synthesis. The decoder refuses what no encoder
   writes: a mean of the pitch outside 0 to 159 quarters of a semitone, 50 to
@@ -572,8 +577,8 @@ so code must:
 - `Voice` builds its window in its constructor, so the page calls the exported
   `__wasm_call_ctors` once after instantiating.
 - No heap. The `Voice`, the `Synth` and the `Codec` are statics of the module,
-  about 115 MB at 16000 Hz and 146 MB at 48000 Hz, most of it for the 639
-  bins of the envelope of 60 seconds, of zeros that the module doesn't store, as wasm-ld sizes the initial
+  about 60 MB at 16000 Hz and 91 MB at 48000 Hz, of it 26 MB for the codec,
+  of zeros that the module doesn't store, as wasm-ld sizes the initial
   memory for them. Exported functions return the constants, such as
   `sample_rate()` and `bin_count()`, and the addresses of the buffers, such
   as `audio()`, `pitch()`, `spectrogram()` and `synthesis()`, which the page

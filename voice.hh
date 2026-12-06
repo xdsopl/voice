@@ -52,9 +52,8 @@ struct Voice
 	static const int band_max = std::min(8000, rate / 2);
 	static const int harm_max = band_max / f0_min;
 	static const int cand_max = 8;
-	// the envelope of each frame: its density at the bins of the spectrum above 0 Hz and below band_max, 639 of them,
-	// as there is no bin at 8 kHz at 16000 Hz
-	static const int bands = band_max * spec_fft / rate - 1;
+	// the envelope of each frame: its density at points of equal distance on the mel scale, from 0 Hz to band_max
+	static const int bands = 256;
 	static const int states = cand_max + 1;
 	// the mix of harmonics and noise of voiced frames, in bands of equal width on the mel scale up to band_max
 	static const int mix_bands = 8;
@@ -121,7 +120,8 @@ struct Voice
 	// the amplitude in dB of a full scale sine of each harmonic of voiced frames
 	value harmonics[frames_max * harm_max];
 	unsigned char spectrogram[frames_max * bins];
-	// the frequencies of the envelope in Hz, the bins of the spectrum from the first on, and the edges of the mix bands
+	// the frequencies of the envelope in Hz, the centers of bands of equal width on the mel scale, and the edges of
+	// the mix bands
 	value band_center[bands], mix_edge[mix_bands + 1];
 	// the envelope of each frame in dB, on the scale of the spectrogram: what a bin of noise of that density shows,
 	// so a harmonic of amplitude A at pitch f0 counts as noise spread over f0 Hz around it
@@ -137,9 +137,9 @@ struct Voice
 			win_sum += win[i];
 			win_pow += win[i] * win[i];
 		}
-		for (int i = 0; i < bands; ++i)
-			band_center[i] = value(i + 1) * rate / spec_fft;
 		const value top = mel(band_max);
+		for (int i = 0; i < bands; ++i)
+			band_center[i] = imel(top * (i + value(0.5)) / bands);
 		for (int i = 0; i <= mix_bands; ++i)
 			mix_edge[i] = imel(top * i / mix_bands);
 		for (int i = 0; i < mix_len; ++i)
@@ -159,7 +159,7 @@ struct Voice
 	{
 		return dB(win_pow * rate / (f0 * win_sum * win_sum));
 	}
-	// the envelope of frame t at f Hz, linear in dB between the bins
+	// the envelope of frame t at f Hz, linear in dB on the mel scale between its points
 	value envelope_at(int t, value f) const
 	{
 		const value *env = envelope + t * bands;
@@ -167,7 +167,7 @@ struct Voice
 			return env[0];
 		if (f >= band_center[bands - 1])
 			return env[bands - 1];
-		value x = f * spec_fft / rate - 1;
+		value x = mel(f) * bands / mel(band_max) - value(0.5);
 		int i = std::min(std::max(int(x), 0), bands - 2);
 		return env[i] + (x - i) * (env[i + 1] - env[i]);
 	}
@@ -419,16 +419,36 @@ struct Voice
 			v = amp[i] + (x - i) * (amp[i + 1] - amp[i]);
 		return v + density(f0);
 	}
-	// the envelope of the frame as measured, at each bin: the curve through the harmonics of voiced frames and the
-	// power spectrum of unvoiced ones
+	// the envelope of the frame as measured, at each point: the curve through the harmonics of voiced frames and the
+	// power spectrum of unvoiced ones, linear in dB between its bins, then the whole envelope shifted until it has the
+	// power of the frame, as noise read in dB at points further apart than the bins shows about 2.5 dB too low
 	void curve(int t)
 	{
 		value *env = envelope + t * bands;
+		const value bin = value(rate) / spec_fft;
 		const value scale = 4 / (win_sum * win_sum);
 		bool voiced = pitch[t] > 0 && harm_count[t] > 0;
+		for (int i = 0; i < bands; ++i) {
+			value f = band_center[i];
+			if (voiced) {
+				env[i] = harmonic_at(t, f);
+			} else {
+				value x = f / bin;
+				int k = std::min(int(x), bins - 2);
+				value a = dB(scale * power[k]), b = dB(scale * power[k + 1]);
+				env[i] = a + (x - k) * (b - a);
+			}
+		}
+		value have = 0, want = 0;
+		for (int k = 1; k < bins && k * bin < band_max; ++k) {
+			have += DSP::exp10(envelope_at(t, k * bin) / 10);
+			want += voiced ? DSP::exp10(harmonic_at(t, k * bin) / 10) : scale * power[k];
+		}
+		value shift = dB(want) - dB(have);
 		for (int i = 0; i < bands; ++i)
-			env[i] = voiced ? harmonic_at(t, band_center[i]) : dB(scale * power[i + 1]);
+			env[i] += shift;
 	}
+
 	value lag_cost(value lag, value corr)
 	{
 		return 1 - corr * (1 - lag_weight * lag / lag_max);
