@@ -123,6 +123,9 @@ struct Voice
 	// the frequencies of the envelope in Hz, the centers of bands of equal width on the mel scale, and the edges of
 	// the mix bands
 	value band_center[bands], mix_edge[mix_bands + 1];
+	// how far to either side of each point of the envelope the bins of an unvoiced frame are averaged in power: half
+	// of the width of its band, but at least two bins, the spacing of the bins the window resolves without the padding
+	value band_half[bands];
 	// the envelope of each frame in dB, on the scale of the spectrogram: what a bin of noise of that density shows,
 	// so a harmonic of amplitude A at pitch f0 counts as noise spread over f0 Hz around it
 	value envelope[frames_max * bands];
@@ -140,6 +143,8 @@ struct Voice
 		const value top = mel(band_max);
 		for (int i = 0; i < bands; ++i)
 			band_center[i] = imel(top * (i + value(0.5)) / bands);
+		for (int i = 0; i < bands; ++i)
+			band_half[i] = std::max((imel(top * (i + 1) / bands) - imel(top * i / bands)) / 2, 2 * value(rate) / spec_fft);
 		for (int i = 0; i <= mix_bands; ++i)
 			mix_edge[i] = imel(top * i / mix_bands);
 		for (int i = 0; i < mix_len; ++i)
@@ -420,8 +425,8 @@ struct Voice
 		return v + density(f0);
 	}
 	// the envelope of the frame as measured, at each point: the curve through the harmonics of voiced frames and the
-	// power spectrum of unvoiced ones, linear in dB between its bins, then the whole envelope shifted until it has the
-	// power of the frame, as noise read in dB at points further apart than the bins shows about 2.5 dB too low
+	// power spectrum of unvoiced ones, averaged over the bins of the band of each point, then the whole envelope shifted
+	// until it has the power of the frame, as what is read in dB comes out too low
 	void curve(int t)
 	{
 		value *env = envelope + t * bands;
@@ -433,10 +438,17 @@ struct Voice
 			if (voiced) {
 				env[i] = harmonic_at(t, f);
 			} else {
-				value x = f / bin;
-				int k = std::min(int(x), bins - 2);
-				value a = dB(scale * power[k]), b = dB(scale * power[k + 1]);
-				env[i] = a + (x - k) * (b - a);
+				// the power of noise scatters about 5.6 dB RMS from bin to bin, by chance, which no synthesis
+				// can repeat, so each point takes the mean power of the bins of its band
+				value sum = 0;
+				int count = 0;
+				for (int k = std::max(int((f - band_half[i]) / bin), 1); k < bins && k * bin <= f + band_half[i]; ++k) {
+					if (k * bin >= f - band_half[i]) {
+						sum += power[k];
+						++count;
+					}
+				}
+				env[i] = dB(scale * sum / count);
 			}
 		}
 		value have = 0, want = 0;

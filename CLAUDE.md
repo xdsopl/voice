@@ -302,10 +302,22 @@ so code must:
   is linear in dB on the mel scale.
 - The envelope is what the analysis measures, as it is: a voiced frame the
   curve through its harmonics, linear in dB, at each point, an unvoiced one
-  its power spectrum, linear in dB between its bins. Nothing smooths it:
-  the codec leaves to its bit planes what of it to keep. Only the whole
-  envelope shifts until it has the power of the frame, as noise read in dB
-  at points further apart than the bins shows about 2.5 dB too low. It was
+  the mean power of the bins of the band of each point, half of its width
+  to either side but at least two bins, 25 Hz, the spacing the window
+  resolves without the padding. That is how the spectrum of noise is
+  measured, not a filter: the power of noise scatters about 5.6 dB RMS
+  from bin to bin by chance, which no synthesis can repeat, and a point
+  that read a single bin, linear in dB between bins, as before, coded that
+  chance. Averaged, over six recordings of five voices, the spectra of the
+  synthesis came 0.03 to 0.16 dB closer at 500 to 2000 bits per second and
+  the harmonics within 30 dB of the loudest within 0.01 dB or up to 0.14
+  closer, 0.5 on the shortest at 500, as the bits went to the voiced frames. At
+  least four or eight bins to either side gained about as much at 1200 and
+  2000, but at 500 got the spectra of the shortest 0.1 dB further than
+  without averaging. Nothing
+  smooths the voiced frames, and the codec leaves to its bit planes what of
+  it all to keep. Only the whole envelope shifts until it has the power of
+  the frame, as what is read in dB comes out too low. It was
   the mean in dB over 32 bands of equal width on the mel scale, which lost
   about 1 to 2 dB median against the synthesis from the harmonics
   themselves, more on low voices, and the formants with it. At 32 bands,
@@ -330,10 +342,10 @@ so code must:
   the energy of the voiced frames within about 0.2 dB, where the 32 bands
   lost 0.6 to 0.8, while a few quiet unvoiced frames next to voiced ones,
   whose 40 ms still hold the harmonics of their neighbour, now come out
-  voiced: their noise keeps those peaks. Coded whole in quarters of a dB,
-  the noise of unvoiced frames takes many bytes, about 42 kbit/s on the
-  synthetic voice of `check.mjs` in the steps of the envelope, a dB: that
-  is the near lossless end, which the bit planes cut.
+  voiced: their noise keeps those peaks. Coded whole, the synthetic voice
+  of `check.mjs` takes about 35 kbit/s, 13041 bytes, in the steps of the
+  envelope: that is the near lossless end, which the bit planes cut. Its
+  unvoiced frames took about a fifth more, 16726 bytes, as single bins.
 - To compare envelopes, synthesize a few voices, low and high, and compare
   the spectra of synthesis and original over the loud frames, smoothed over
   about 140 Hz in power, not in dB: noise shows several dB lower than a tone
