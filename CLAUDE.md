@@ -96,12 +96,14 @@ README.md for usage and how it works.
   which made them intelligible at 500 bits per second, where they were
   coded at 1200 before, and a
   third of the author saying "test one two", recorded close with a headset at
-  48000 Hz, the voice that showed the warble, coded the same way at 1000
-  bits per second by `voice_48000.wasm`, as it is too short to be coded
-  well at 500. The page offers them, opens with the first, and
-  `check.mjs` decodes them with each module. They stay as they are: as the format is frozen, they must decode however the analysis
-  or the encoder changes. Don't recode them, and don't commit the
-  recordings.
+  48000 Hz, the voice that showed the warble, coded the same way by
+  `voice_48000.wasm`. Since the peel slider, all three are coded at 4000
+  bits per second, the most the page codes, so the slider can peel them to
+  any bitrate it offers, 500 by default. The page offers them, opens with
+  the first, and `check.mjs` decodes them with each module, whole and
+  peeled to 500 bits per second. They stay as they are: as the format is
+  frozen, they must decode however the analysis or the encoder changes.
+  Don't recode them, and don't commit the recordings.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
 - `voice_16000.wasm`, `voice_44100.wasm`, `voice_48000.wasm`: the modules as GitHub Pages
@@ -148,7 +150,7 @@ pause with hum there: the synthesis turns the hum into noise with the
 spectrum the analysis saw, whose skirt above 100 Hz the pitch search takes
 for a weak voice. Last, it fails if all of the voice coded at the monotone takes
 no fewer bytes than as analyzed, if an example of `examples/` doesn't decode
-to a voice, or if decoding the coded bytes alone, as the
+to a voice, whole or peeled to 500 bits per second, or if decoding the coded bytes alone, as the
 page does for a `.voice` file, synthesizes other samples than decoding them
 next to the analysis they came from, or if the start of a WAV file decodes.
 

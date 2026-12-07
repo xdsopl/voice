@@ -46,7 +46,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <legend>open</legend>
 <label>audio <input type="file" id="file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a,.webm"></label>
 <label>coded <input type="file" id="coded-file" accept=".voice"></label>
-<label>example <select id="example"><option value="">none</option><option value="examples/rick_500.voice">rick, 500 bit/s</option><option value="examples/roboto_500.voice">robot, 500 bit/s</option><option value="examples/test_1000.voice">test one two, 1000 bit/s</option></select></label>
+<label>example <select id="example"><option value="">none</option><option value="examples/rick_4000.voice">rick</option><option value="examples/roboto_4000.voice">robot</option><option value="examples/test_4000.voice">test one two</option></select></label>
 </fieldset>
 <fieldset>
 <legend>original WAV</legend>
@@ -1256,7 +1256,7 @@ show_bitrate();
 show_peel();
 
 /* the page opens with the first example, until a voice of one's own replaces it */
-const first_example = "examples/rick_500.voice";
+const first_example = "examples/rick_4000.voice";
 load(rate).then(async () => {
 	status("ready: listen to record your voice or open an audio file");
 	draw();

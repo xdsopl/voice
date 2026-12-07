@@ -182,14 +182,20 @@ for (const [monotone, bitrate] of [[0, 0], [120, 0], [0, 1000], [120, 1000]]) {
 	new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(coded);
 	const decoded = wasm.decode(bytes);
 	const same = decoded == count && new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).every((v, i) => v == expected[i]);
-	/* the examples of the page, coded before, still decode: the format is frozen */
-	for (const name of ["examples/rick_500.voice", "examples/roboto_500.voice", "examples/test_1000.voice"]) {
+	/* the examples of the page, coded before, still decode: the format is frozen, whole and peeled to 500 bits per second,
+	   as the page plays them by default */
+	for (const name of ["examples/rick_4000.voice", "examples/roboto_4000.voice", "examples/test_4000.voice"]) {
 		const example = readFileSync(name);
 		new Uint8Array(wasm.memory.buffer, wasm.coded(), example.length).set(example);
 		const samples = wasm.decode(example.length), frames = samples < 0 ? 0 : Math.floor(samples / hop) + 1;
 		const voiced = new Float32Array(wasm.memory.buffer, wasm.pitch(), frames).filter(f => f > 0).length;
-		console.log(name + ": " + example.length + " bytes, " + (samples < 0 ? "refused" : frames + " frames, " + voiced + " voiced"));
-		if (samples < 0 || !voiced)
+		const peeled = Math.min(example.length, Math.max(Math.floor(500 * Math.max(samples, 0) / rate / 8), 1));
+		new Uint8Array(wasm.memory.buffer, wasm.coded(), peeled).set(example.subarray(0, peeled));
+		const low = wasm.decode(peeled), low_frames = low < 0 ? 0 : Math.floor(low / hop) + 1;
+		const low_voiced = new Float32Array(wasm.memory.buffer, wasm.pitch(), low_frames).filter(f => f > 0).length;
+		console.log(name + ": " + example.length + " bytes, " + (samples < 0 ? "refused" : frames + " frames, " + voiced + " voiced") +
+			", peeled to " + peeled + " bytes, " + (low < 0 ? "refused" : low_frames + " frames, " + low_voiced + " voiced"));
+		if (samples < 0 || !voiced || low < 0 || !low_voiced)
 			++failed;
 	}
 	new Uint8Array(wasm.memory.buffer, wasm.coded(), 4).set([0x52, 0x49, 0x46, 0x46]);
