@@ -183,7 +183,7 @@ for (const [monotone, bitrate] of [[0, 0], [120, 0], [0, 1000], [120, 1000]]) {
 	const decoded = wasm.decode(bytes);
 	const same = decoded == count && new Float32Array(wasm.memory.buffer, wasm.synthesis(), count).every((v, i) => v == expected[i]);
 	/* the examples of the page, coded before, still decode: the format is frozen */
-	for (const name of ["examples/rick_1200.voice", "examples/roboto_1200.voice", "examples/test_1200.voice"]) {
+	for (const name of ["examples/rick_500.voice", "examples/roboto_500.voice", "examples/test_1000.voice"]) {
 		const example = readFileSync(name);
 		new Uint8Array(wasm.memory.buffer, wasm.coded(), example.length).set(example);
 		const samples = wasm.decode(example.length), frames = samples < 0 ? 0 : Math.floor(samples / hop) + 1;
