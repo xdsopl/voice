@@ -75,7 +75,7 @@ README.md for usage and how it works.
   or the peel changes, leaving the analysis as it was, and the synthesis group the
   synthesis of that analysis. The hiss slider sits with the decoded file and
   acts on the synthesis too, as both go through the decoder. The peel slider,
-  from 125 to 4000 bits per second, 500 by default and not kept, decodes only
+  from 125 to 4000 bits per second, or off all the way right, decodes only
   the first bytes of the file, as many as an encoder at that bitrate writes
   over the length of the decoded voice, all of them when the file has fewer:
   the encoder stops where its capacity ends, without a flush, so cut there,
@@ -83,9 +83,12 @@ README.md for usage and how it works.
   at the lower bitrate, which the examples showed at all bitrates from 125
   to 3000 at 16000 and 48000 Hz. The decoded length is up to 10 ms longer
   than the recording was, so the peel can keep a byte more than that encoder
-  wrote. As in ROBUSTO, listen always starts over, with the microphone
+  wrote. An opened file starts off, decoded whole, and an example at the
+  peel of its `data-peel` in the list, in the steps of the slider, where it
+  sounds well: 500 bits per second for Rick and Roboto, 1000 for "test one
+  two", which is too short for 500. The slider is not kept. As in ROBUSTO, listen always starts over, with the microphone
   first and then a new audio context, and leaving the page lets go of both.
-- `examples/`: recordings of the author: two as Rick and as a robot, at
+- `examples/`: recordings of the author: two as Rick and as Roboto, at
   16000 Hz, coded at 500 bits per second by `encode(500, 0, 0.5)` of
   `voice_16000.wasm`, as the page saves them, from the recordings again when
   the mix and then the pitch went into the planes of the envelope, when
@@ -99,7 +102,8 @@ README.md for usage and how it works.
   48000 Hz, the voice that showed the warble, coded the same way by
   `voice_48000.wasm`. Since the peel slider, all three are coded at 4000
   bits per second, the most the page codes, so the slider can peel them to
-  any bitrate it offers, 500 by default. The page offers them, opens with
+  any bitrate it offers, and the page peels each to where it sounds well
+  when opened. The page offers them, opens with
   the first, and `check.mjs` decodes them with each module, whole and
   peeled to 500 bits per second. They stay as they are: as the format is
   frozen, they must decode however the analysis or the encoder changes.
