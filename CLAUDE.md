@@ -44,7 +44,18 @@ README.md for usage and how it works.
   the bitrate, from 0 to 1, 0.5 by default, scales the noise of voiced frames for the
   synthesis and the encoder alike, by `scale_noise()`, and a hiss after the
   noise, in dB against the top of the envelope, 0 by default, sets the noise
-  above 8 kHz of the synthesis, none at -100 or below.
+  above 8 kHz of the synthesis, none at -100 or below. An output ending in
+  `.voice` gets the coded bytes instead, all of the voice without a
+  bitrate. An input ending in `.voice` is decoded at the rate after the
+  hiss, 16000, 44100 or 48000 Hz, 48000 by default, peeled to the bitrate
+  as the page peels it, over the length of the decoded voice, and its
+  synthesis, at the monotone and the hiss, is written and analyzed in place
+  of an original, as the page does, or the peeled bytes into an output
+  ending in `.voice`. The noise is ignored there, as the coded voice keeps
+  its own. Natively, coding the same samples writes the same bytes as the
+  module up to the finest planes, where the analysis differs within
+  rounding: on one recording at 16000 Hz, the first of 8969 bytes at 4000
+  bits per second to differ was the 8477th, and all of them at 500.
 - `voice_module.cc`, `quirks/`: the WebAssembly module, with a `Voice`, a
   `Synth` and a `Codec`, and the stand-ins for standard headers it is built with, copied
   from ROBUSTO (see "WebAssembly module").
@@ -156,7 +167,10 @@ for a weak voice. Last, it fails if all of the voice coded at the monotone takes
 no fewer bytes than as analyzed, if an example of `examples/` doesn't decode
 to a voice, whole or peeled to 500 bits per second, or if decoding the coded bytes alone, as the
 page does for a `.voice` file, synthesizes other samples than decoding them
-next to the analysis they came from, or if the start of a WAV file decodes.
+next to the analysis they came from, if the native program writes a coded
+voice of the synthetic one that the module refuses or that takes more than
+its bitrate, or peels "test one two" to other bytes than the module or
+decodes them more than 0.001 off the synthesis of the module, or if the start of a WAV file decodes.
 
 Analyzing a synthesis again is the way to check the synthesis without
 listening: on real voices, about 96 to 98% of the frames keep their voicing,

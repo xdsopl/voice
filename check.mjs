@@ -96,6 +96,13 @@ for (let i = 0; i < length; ++i)
 const name = process.env.KEEP_WAV || "check.wav";
 writeFileSync(name, wav);
 const native = execFileSync("./analyze", [name], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim().split("\n").map(line => Number(line.split(" ")[1]));
+/* the native analyze codes it into a .voice file too, which the module decodes */
+let native_coded = null;
+if (rate >= 16000) {
+	execFileSync("./analyze", [name, "check.voice", "0", "1000"], { stdio: "ignore" });
+	native_coded = readFileSync("check.voice");
+	unlinkSync("check.voice");
+}
 if (!process.env.KEEP_WAV) unlinkSync(name);
 let differ = 0;
 for (let t = 0; t < frames; ++t)
@@ -197,7 +204,30 @@ for (const [monotone, bitrate] of [[0, 0], [120, 0], [0, 1000], [120, 1000]]) {
 			", peeled to " + peeled + " bytes, " + (low < 0 ? "refused" : low_frames + " frames, " + low_voiced + " voiced"));
 		if (samples < 0 || !voiced || low < 0 || !low_voiced)
 			++failed;
+		/* the native analyze peels it to the same bytes and decodes them to the same synthesis, within rounding */
+		if (name == "examples/test_4000.voice") {
+			const low_samples = new Float32Array(wasm.memory.buffer, wasm.synthesis(), Math.max(low, 0)).slice();
+			execFileSync("./analyze", [name, "check.voice", "0", "500"], { stdio: "ignore" });
+			execFileSync("./analyze", [name, "check.wav", "0", "500", "0.5", "0", String(rate)], { stdio: "ignore" });
+			const native_peeled = readFileSync("check.voice"), native_wav = readFileSync("check.wav");
+			unlinkSync("check.voice");
+			unlinkSync("check.wav");
+			const data = native_wav.indexOf("data") + 8, count = (native_wav.length - data) / 4;
+			let worst = count == low_samples.length ? 0 : Infinity;
+			for (let i = 0; worst < Infinity && i < count; ++i)
+				worst = Math.max(worst, Math.abs(native_wav.readFloatLE(data + 4 * i) - low_samples[i]));
+			const same = native_peeled.length == peeled && native_peeled.every((v, i) => v == example[i]);
+			console.log("native peeled: " + native_peeled.length + " bytes, " + (same ? "the same" : "other bytes") + ", decoded " + count + " samples, off by at most " + worst.toExponential(1));
+			if (!same || !(worst < 1e-3))
+				++failed;
+		}
 	}
+	/* and the voice the native analyze coded */
+	new Uint8Array(wasm.memory.buffer, wasm.coded(), native_coded.length).set(native_coded);
+	const native_decoded = wasm.decode(native_coded.length);
+	console.log("native coded: " + native_coded.length + " bytes, " + (native_decoded < 0 ? "refused" : "decoded"));
+	if (native_decoded < 0 || native_coded.length > 1000 * length / rate / 8)
+		++failed;
 	new Uint8Array(wasm.memory.buffer, wasm.coded(), 4).set([0x52, 0x49, 0x46, 0x46]);
 	const wrong = wasm.decode(4);
 	console.log("decoded: " + bytes + " bytes, " + (same ? "same synthesis" : "different synthesis") + ", " + (wrong < 0 ? "RIFF refused" : "RIFF decoded"));

@@ -56,13 +56,31 @@ And with a hiss after the noise, the level of the noise above 8 kHz in dB agains
 ./analyze voice.wav coded.wav 0 1200 0.5 6
 ```
 
+With an output file ending in `.voice`, it writes the coded voice itself, the bytes the page saves and opens, here at 4000 bits per second, and all of it without a bitrate:
+
+```
+./analyze voice.wav voice.voice 0 4000
+```
+
+And with an input file ending in `.voice`, it decodes it, at 48000 Hz or at the rate after the hiss, writes the synthesis and prints the analysis of that synthesis, as the page does, here peeled to 500 bits per second at 16000 Hz, with the noise left as it was coded:
+
+```
+./analyze voice.voice decoded.wav 0 500 0.5 0 16000
+```
+
+Peeled into another `.voice` file, it writes just those first bytes:
+
+```
+./analyze voice.voice voice_500.voice 0 500
+```
+
 Convert other files with sox or ffmpeg, for example:
 
 ```
 sox input.ogg -c 1 -r 48000 -b 16 voice.wav
 ```
 
-`make check` runs `check.mjs` with Node.js at 16000, 44100 and 48000 Hz: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz, coded with 1000 bits per second and both, and checks that it gives the same voicing and energy, and the same pitch or the monotone, and that decoding the coded bytes alone synthesizes the same, and that the examples still decode, whole and peeled to 500 bits per second. Then `check_version.mjs` checks the version of the page.
+`make check` runs `check.mjs` with Node.js at 16000, 44100 and 48000 Hz: it analyzes a synthetic voice of known pitch, gliding over two octaves with a pause of noise and mains hum, with the module and with the native program, and checks the pitch, the voicing and that both agree. It then analyzes the synthesis, as analyzed, at a monotone of 120 Hz, coded with 1000 bits per second and both, and checks that it gives the same voicing and energy, and the same pitch or the monotone, and that decoding the coded bytes alone synthesizes the same, and that the examples still decode, whole and peeled to 500 bits per second, and that the native program peels and decodes them as the module does and writes a coded voice the module decodes. Then `check_version.mjs` checks the version of the page.
 
 ### How it works
 
