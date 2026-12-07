@@ -57,6 +57,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <legend>original VOICE</legend>
 <button id="play-decoded" disabled>play decoded</button>
 <button id="save-decoded" disabled>save WAV</button>
+<label>peeled to <input type="range" id="peel" min="-20" max="30" value="0" title="the bitrate the opened file is cut to, its first bytes, as an encoder at that bitrate writes them, all of it when it has fewer"> <span id="peel-value"></span></label>
 <label>hiss <input type="range" id="hiss" min="-25" max="12" value="0" title="the noise above 8 kHz against the top of the envelope, at 44100 and 48000 Hz, for the decoded file and the synthesis alike, none at all the way left, costs no bits"> <span id="hiss-value"></span></label>
 </fieldset>
 <fieldset>
@@ -197,6 +198,7 @@ function analyze(samples, coded = null) {
 		$("monotone-pitch").value = Math.round(voiced_pitch[voiced_pitch.length >> 1]);
 	show_monotone();
 	show_bitrate();
+	show_peel();
 	$("play").disabled = $("save").disabled = !!coded;
 	$("play-decoded").disabled = $("save-decoded").disabled = !coded;
 	$("play-synthesis").disabled = $("save-synthesis").disabled = $("save-coded").disabled = false;
@@ -646,9 +648,14 @@ function audio_context(fresh) {
 	return context;
 }
 
-/* from 125 to 4000 bits per second, in steps of a tenth of an octave */
-function bitrate() {
-	return Math.round(500 * Math.pow(2, Number($("bitrate").value) / 10));
+/* from 125 to 4000 bits per second, in steps of a tenth of an octave, of the coded voice or of the opened file peeled */
+function bitrate(id = "bitrate") {
+	return Math.round(500 * Math.pow(2, Number($(id).value) / 10));
+}
+/* the first bytes of the opened file that the peel leaves, as many as an encoder at that bitrate writes over its length,
+   all of them when there are fewer: the bit planes go from coarse to fine, so they are what that encoder writes */
+function peeled_bytes() {
+	return Math.min(result.coded.length, Math.max(Math.floor(bitrate("peel") * result.samples.length / rate / 8), 1));
 }
 /* the synthesis of the module from the latest analysis, or from what a decoder gets of it at the bitrate,
    kept until the monotone or the bitrate changes */
@@ -671,15 +678,17 @@ function synthesis() {
 	return result.synthesis.samples;
 }
 
-/* the coded voice that was opened, decoded again at the hiss, kept until the hiss changes, the analysis stays as it was */
+/* the coded voice that was opened, peeled and decoded again at the hiss, kept until the peel or the hiss changes,
+   the analysis stays as it was, of all of the file */
 function decoded() {
-	const hiss = hiss_level();
-	if (result.decoded.hiss != hiss) {
-		const bytes = result.coded.length;
-		new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(result.coded);
+	const hiss = hiss_level(), bytes = peeled_bytes();
+	if (result.decoded.hiss != hiss || result.decoded.bytes != bytes) {
+		new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).set(result.coded.subarray(0, bytes));
 		wasm.set_hiss(hiss);
 		const length = wasm.synthesize_coded(0, bytes);
-		result.decoded = { hiss, samples: length < 0 ? result.samples : new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice() };
+		const samples = length < 0 ? new Float32Array(result.samples.length) : new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice();
+		result.decoded = { hiss, bytes, failed: length < 0, samples };
+		show_peel();
 	}
 	return result.decoded.samples;
 }
@@ -801,7 +810,8 @@ async function open_coded(name, read) {
 			throw new Error("not a coded voice, or too little of one");
 		const samples = new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice();
 		analyze(samples, data.slice(0, bytes));
-		result.decoded = { hiss: hiss_level(), samples };
+		result.decoded = { hiss: hiss_level(), bytes, failed: false, samples };
+		show_peel();
 		status("decoded " + bytes + " bytes, " + Math.round(8 * bytes * rate / Math.max(length, 1)) + " bit/s, " + $("status").textContent);
 	} catch (error) {
 		status("couldn't open " + name + ": " + error.message, true);
@@ -1195,14 +1205,26 @@ function show_bitrate() {
 		text += last.failed ? ", too few to decode" : ", " + last.bytes + " bytes";
 	$("bitrate-value").textContent = text;
 }
+/* the bitrate the opened file is peeled to, and how many of its bytes that leaves */
+function show_peel() {
+	let text = bitrate("peel") + " bit/s";
+	if (result && result.coded) {
+		const bytes = peeled_bytes(), all = result.coded.length;
+		text += bytes < all ? ", " + bytes + " of " + all + " bytes" : ", all " + all + " bytes";
+		if (result.decoded && result.decoded.bytes == bytes && result.decoded.failed)
+			text += ", too few to decode";
+	}
+	$("peel-value").textContent = text;
+}
 /* a change of the monotone, the noise, the hiss or the bitrate while the synthesis plays goes on from where it is,
-   and of the hiss while the decoded voice plays too */
+   and of the peel or the hiss while the decoded voice plays too */
 function synthesis_changed(event) {
 	show_monotone();
 	show_noise();
 	show_hiss();
 	show_bitrate();
-	if (playing && (playing.which == "synthesis" || playing.which == "decoded" && event && event.target.id == "hiss")) {
+	show_peel();
+	if (playing && (playing.which == "synthesis" || playing.which == "decoded" && event && (event.target.id == "hiss" || event.target.id == "peel"))) {
 		view.mark = playing.frame;
 		play(playing.which);
 	}
@@ -1211,7 +1233,8 @@ $("monotone-pitch").addEventListener("input", show_monotone);
 $("noise").addEventListener("input", show_noise);
 $("hiss").addEventListener("input", show_hiss);
 $("bitrate").addEventListener("input", show_bitrate);
-for (const id of ["monotone-pitch", "monotone", "noise", "hiss", "bitrate", "coded"])
+$("peel").addEventListener("input", show_peel);
+for (const id of ["monotone-pitch", "monotone", "noise", "hiss", "peel", "bitrate", "coded"])
 	$(id).addEventListener("change", synthesis_changed);
 
 function show_top() {
@@ -1230,6 +1253,7 @@ show_monotone();
 show_noise();
 show_hiss();
 show_bitrate();
+show_peel();
 
 /* the page opens with the first example, until a voice of one's own replaces it */
 const first_example = "examples/rick_500.voice";

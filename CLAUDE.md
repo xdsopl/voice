@@ -72,9 +72,18 @@ README.md for usage and how it works.
   original. The original WAV group plays and saves a recording or an audio
   file, the original VOICE group the decoded `.voice` file, whose bytes the
   page keeps to decode them again by `synthesize_coded()` when the hiss
-  changes, leaving the analysis as it was, and the synthesis group the
+  or the peel changes, leaving the analysis as it was, and the synthesis group the
   synthesis of that analysis. The hiss slider sits with the decoded file and
-  acts on the synthesis too, as both go through the decoder. As in ROBUSTO, listen always starts over, with the microphone
+  acts on the synthesis too, as both go through the decoder. The peel slider,
+  from 125 to 4000 bits per second, 500 by default and not kept, decodes only
+  the first bytes of the file, as many as an encoder at that bitrate writes
+  over the length of the decoded voice, all of them when the file has fewer:
+  the encoder stops where its capacity ends, without a flush, so cut there,
+  a stream coded at 4000 bits per second is byte for byte the stream coded
+  at the lower bitrate, which the examples showed at all bitrates from 125
+  to 3000 at 16000 and 48000 Hz. The decoded length is up to 10 ms longer
+  than the recording was, so the peel can keep a byte more than that encoder
+  wrote. As in ROBUSTO, listen always starts over, with the microphone
   first and then a new audio context, and leaving the page lets go of both.
 - `examples/`: recordings of the author: two as Rick and as a robot, at
   16000 Hz, coded at 500 bits per second by `encode(500, 0, 0.5)` of
