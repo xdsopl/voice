@@ -50,19 +50,24 @@ struct BitReader
 };
 
 // the probability of a zero in a context, in 1/factor, moving a 2^-shift of the way towards each bit coded in it:
-// a window of about 2^shift bits, with a resolution the counting of zeros over such a window lacks
+// a window of about 2^shift bits, with a resolution the counting of zeros over such a window lacks, after the first
+// bits, of which it takes the mean, moving a 1/(seen+2) of the way, so it learns as fast as it can at the start
 struct ACContext
 {
-	static const int factor = 1 << 12, shift = 5;
-	int freq;
-	ACContext() : freq(factor / 2) {}
+	static const int factor = 1 << 12, shift = 5, start = (1 << shift) - 2;
+	int freq, seen;
+	ACContext() : freq(factor / 2), seen(0) {}
 	int prob() const
 	{
 		return freq < 1 ? 1 : freq > factor - 1 ? factor - 1 : freq;
 	}
 	void update(int bit)
 	{
-		freq += ((bit ? 0 : factor) - freq) >> shift;
+		int diff = (bit ? 0 : factor) - freq;
+		if (seen < start)
+			freq += diff / (2 + seen++);
+		else
+			freq += diff >> shift;
 	}
 };
 

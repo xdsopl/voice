@@ -441,7 +441,14 @@ so code must:
   six recordings, as there are only 9 to 82 runs to learn from. The probability of a context moves a 32nd of the way to each bit, in
   steps of 1/4096: counting the zeros over a window of 64 or 256 bits, as the
   branches do, did as well with a window of 256, worse with 64, and needs
-  the window per context. Whether a coefficient becomes significant takes
+  the window per context. Before that, over its first 30 bits, a context
+  moves a 1/(n+2) of the way after n of them, which is their mean, and so
+  learns as fast as it can, from a half at the start: over six recordings
+  that took 16 to 120 bits fewer coded whole and got the spectra 0.03 to
+  0.15 dB closer from 400 to 600 bits per second on the two that are short,
+  1.2 and 5 seconds, all but one rate in eleven of one of them, where the cut
+  fell worse, and 0.01 to 0.03 on the others, and the same at 1200 and 2000.
+  Whether a coefficient becomes significant takes
   the context of how many of its neighbours before it in time and frequency
   already are, and its sign the sign of such a neighbour, in contexts of
   its own for each image. Against run lengths and Rice codes, this
@@ -456,7 +463,8 @@ so code must:
   mix and then the pitch went into the bit planes of the envelope, and the
   DCT took the place of the wavelet over the bands of the envelope and then
   came over those of the mix, the start of each subband went into
-  the planes, and the head took fixed widths. The examples of the format before the start bits
+  the planes, the head took fixed widths, and the contexts came to learn
+  faster at the start. The examples of the format before the start bits
   decode to something else rather than being refused: without the numbers
   of planes, little of a stream can be wrong, while those of the head
   before fixed widths are refused. It has no header, magic or
