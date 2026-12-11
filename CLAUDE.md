@@ -45,9 +45,7 @@ README.md for usage and how it works.
   the bitrate, from 0 to 1, 0.5 by default, scales the noise of voiced frames for the
   synthesis and the encoder alike, by `scale_noise()`, and a hiss after the
   noise, in dB against the top of the envelope, 0 by default, sets the noise
-  above 8 kHz of the synthesis, none at -100 or below, and a weight after
-  the hiss, from 0 to 3, 2 by default, the `pitch_weight` the encoder codes
-  the pitch at. An output ending in
+  above 8 kHz of the synthesis, none at -100 or below. An output ending in
   `.voice` gets the coded bytes instead, all of the voice without a
   bitrate. An input ending in `.voice` is decoded at the rate after the
   hiss, 16000, 44100 or 48000 Hz, 48000 by default, peeled to the bitrate
@@ -121,9 +119,10 @@ README.md for usage and how it works.
   the first, and `check.mjs` decodes them with each module, whole and
   peeled to 500 bits per second. They stay as they are: as the format is
   frozen, they must decode however the analysis or the encoder changes.
-  When the weights took the place of the step and the start bits got
-  contexts, all three were coded again the same way from the recordings,
-  read as 16 bit WAV files. Coded so with the format before, they matched
+  When the step left the head and the start bits got contexts, all three
+  were coded again the same way from the recordings, read as 16 bit WAV
+  files, and again when the weights left it. Coded so with the format
+  before those, they matched
   the examples up to about 1100 to 2100 bits per second, but not in the
   finer planes, as the samples the page had coded them from differed a
   little.
@@ -372,7 +371,7 @@ so code must:
   then its changes, exactly: about 160 to 210 bits per second of speech, which
   left a short male voice undecodable below about 400 bits per second. Now the pitch is an
   image of one band over all frames, in quarters of a semitone above 50 Hz
-  minus their mean, at the default weight eight steps to the quarter, a 32nd of a semitone, about
+  minus their mean, eight steps to the quarter, a 32nd of a semitone, about
   3 cents, counting as a dB of the envelope, through the same wavelet and
   into the same bit planes, before the mix and the envelope in each plane.
   The unvoiced frames get the pitch on a line from the voiced frame before
@@ -481,8 +480,7 @@ so code must:
   bits of range as in the arithmetic branches of xdsopl/dwt, each bit in a
   context of its own kind. The fields of the head whose limits the format
   knows take as many bits as their largest value needs, each as likely:
-  the number of frames 13, up to 6001, the weights of the pitch and of the
-  mix 2 each, the means of the pitch 8 and of the
+  the number of frames 13, up to 6001, the means of the pitch 8 and of the
   mix 4, the mean of the envelope 9, from -300 to 100 dB, and the number of
   planes 5, up to 28. As Elias gamma codes, they took 2 to 4 bytes more of
   each of six recordings, which moved the spectra by up to 0.1 dB at 500
@@ -516,36 +514,34 @@ so code must:
   one, as an Elias gamma code of 3 bits. A step of a power of two times
   another wrote the same stream but for the number of planes, as the bit
   planes are cut anyway, and others only moved the grid, better on one
-  recording and worse on another. In its place, when a frame is voiced, the
-  head has the weights of the pitch and of the mix against the envelope,
-  from 0 to 3, 2 by default, which coded as before. The scale of each is
-  only an offset of its planes: halving it gives it exactly the bits it got
-  at half the bitrate before. The best split depends on the voice, its
-  length and the bitrate, so the encoder chooses it. On the recordings of
-  the examples at 500 bits per second, a pitch weight of 1 instead of 2
-  took the envelope over loud frames 0.14 dB closer on Rick, 0.08 on Roboto
-  and 0.41 on "test one two", while the pitch went from 17 to 28, 17 to 25
-  and 37 to 49 cents RMS from the analyzed one, and at 125 bits per second
-  "test one two", whose envelope got no bits at all at 2, got 4 dB closer
-  at 1, and 5 at 0. The weight of the mix moves the same way. As a peeled
-  voice keeps the weights it was coded with, they must suit every bitrate
-  it is peeled to. `set_weights()` of the module sets them for `encode()`,
-  and the pitch weight slider of the page in the coded group and the
-  argument of `analyze` after the hiss set that of the pitch, to choose it
-  by listening, while the mix stays at 2. The page codes at the slider
-  whenever it synthesizes coded or saves the coded voice, and doesn't keep it.
+  recording and worse on another, so the step is a quarter dB, without a field.
+- The scales of the pitch and of the mix, 8 per quarter of a semitone and
+  10 per unit of the harmonic share, are only offsets of their planes
+  against those of the envelope: halving one gives it exactly the bits it
+  got at half the bitrate before. For a while, the head had a weight for
+  each, 2 bits from 0 to 3, the scale halved for each step below 2 and
+  doubled above, for the encoder to choose. On the recordings of the
+  examples at 500 bits per second, a pitch weight of 1 instead of 2 took
+  the envelope over loud frames 0.14 dB closer on Rick, 0.08 on Roboto and
+  0.41 on "test one two", while the pitch went from 17 to 28, 17 to 25 and
+  37 to 49 cents RMS from the analyzed one, and over 40 voices of
+  LibriSpeech 0.15 dB closer at 500 and 0.38 at 125, with 33 instead of 21
+  cents at 500. Listening, the weight made no difference at bitrates where
+  the voice was usable, only at 250 and below, where it is mostly noise
+  either way, so the head lost the weights again, and the scales stay at
+  what was weight 2.
 - The format of the coded voice is frozen, until it changes for good. The
   mix and then the pitch went into the bit planes of the envelope, and the
   DCT took the place of the wavelet over the bands of the envelope and then
   came over those of the mix, the start of each subband went into
   the planes, the head took fixed widths, the contexts came to learn
-  faster at the start, the start bits got contexts of their own, and the weights took the place of the step. The examples of the format before the start bits
+  faster at the start, the start bits got contexts of their own, and the step left the head. The examples of the format before the start bits
   decode to something else rather than being refused: without the numbers
   of planes, little of a stream can be wrong, while those of the head
   before fixed widths are refused. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
-  frames, the voicing runs, the weights and the means of the pitch and of
-  the mix when a frame is voiced,
+  frames, the voicing runs, the means of the pitch and of the mix when a
+  frame is voiced,
   the mean of the envelope, the number of planes, the fields of fixed width
   among them as above, and then the images of all
   three, the pitch first and the envelope last, in the same bit planes, with
@@ -555,7 +551,7 @@ so code must:
   DCTs over the bands of the envelope and of the mix and their groups, the
   order of the
   subbands and of the coefficients within them, their weights, the dead zone,
-  the scales of the pitch and of the mix at each weight, the step of the envelope, the 32 bands and 8 mix bands up to 8
+  the scales of the pitch and of the mix, the step of the envelope, the 32 bands and 8 mix bands up to 8
   kHz, and frames of 10 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
   bias of what it lacks or the synthesis. The decoder refuses what no encoder

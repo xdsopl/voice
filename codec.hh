@@ -29,11 +29,9 @@ struct Codec
 	// the pitch in quarters of a semitone above f0_min, up to f0_max, where the tracker stops, its mean as a whole
 	// number of them, at most pitch_max
 	static const int pitch_steps = 48, pitch_max = 159;
-	// and the rest in 2 << pitch_weight per quarter, from 2 to 16: at 8, a 32nd of a semitone, about 3 cents, counts
-	// as a dB of the envelope, so the pitch is coded on its scale, with its steps, from about 40 cents RMS at 600 bits
-	// per second to 10 at 2000, and each one less leaves a plane of the pitch to the envelope
-	static const int weight_max = 3;
-	int pitch_weight = 2;
+	// and the rest in this many per quarter: a 32nd of a semitone, about 3 cents, counts as a dB of the envelope, so
+	// the pitch is coded on its scale, with its steps, from about 40 cents RMS at 600 bits per second to 10 at 2000
+	static constexpr value pitch_scale = 8;
 	static_assert(voice_type::f0_min == 50 && voice_type::f0_max == 500, "the format has the pitch from 50 to 500 Hz");
 	// the format has the bands and the mix up to 8 kHz, and so only the rates with all of them
 	static_assert(voice_type::band_max == 8000, "the format needs a rate of at least 16000 Hz");
@@ -46,13 +44,8 @@ struct Codec
 	// the postfilter of the decoder expands the envelope around its mean over this many bands to either side
 	static const int postfilter_half = 2;
 	// the mix in tenths of the power, as a change of a tenth at a share of a half changes the harmonics and the noise
-	// by about a dB, so it is coded on the scale of the envelope in dB, with the same steps, and its mean as a whole number,
-	// the rest times 2 to the mix_weight - 2, from a quarter to twice, at 2 as above, each one less leaving a plane of
-	// the mix to the envelope
+	// by about a dB, so it is coded on the scale of the envelope in dB, with the same steps, and its mean as a whole number
 	static constexpr value mix_scale = 10;
-	int mix_weight = 2;
-	static value pitch_factor(int w) { return value(2 << w); }
-	static value mix_factor(int w) { return value(1 << w) / 4; }
 	static const int bytes_max = 1 << 20;
 	uint8_t data[bytes_max];
 	value temp[coefs_max], line[frames_max];
@@ -467,7 +460,7 @@ struct Codec
 			inverse(temp + image_start[g], image_frames[g], image_width[g]);
 		return true;
 	}
-	// code the voice with the pitch at pitch_weight and the mix at mix_weight, into at most capacity bytes,
+	// code the voice into at most capacity bytes,
 	// returns the number of bytes, from data()
 	int encode(const voice_type &voice, int capacity)
 	{
@@ -494,7 +487,7 @@ struct Codec
 			t = v;
 		}
 		// the pitch of all frames and the mix of the voiced frames, one after the other, as images of their own minus
-		// their means: the pitch in quarters of a semitone, the mix in tenths, each times the factor of its weight
+		// their means: the pitch in quarters of a semitone on the scale of pitch_scale, the mix on that of mix_scale
 		value *pit = temp, *mix = temp + frames;
 		int mixes = voiced * mix_width;
 		images = 0;
@@ -524,15 +517,12 @@ struct Codec
 			}
 			int pitch_level = std::min(std::max(int(std::nearbyint(pitch_mean / voiced)), 0), pitch_max);
 			int mix_level = std::min(std::max(int(std::nearbyint(mix_mean / mixes)), 0), int(mix_scale));
-			int pw = std::min(std::max(pitch_weight, 0), weight_max), mw = std::min(std::max(mix_weight, 0), weight_max);
-			put_fixed(&ac, pw, weight_max);
-			put_fixed(&ac, mw, weight_max);
 			put_fixed(&ac, pitch_level, pitch_max);
 			put_fixed(&ac, mix_level, int(mix_scale));
 			for (int i = 0; i < frames; ++i)
-				pit[i] = pitch_factor(pw) * (pit[i] - pitch_level);
+				pit[i] = pitch_scale * (pit[i] - pitch_level);
 			for (int i = 0; i < mixes; ++i)
-				mix[i] = mix_factor(mw) * (mix[i] - mix_level);
+				mix[i] -= mix_level;
 			arrange(frames, 1, 0, pitch_ctx);
 			arrange(voiced, mix_width, frames, mix_ctx);
 		}
@@ -581,12 +571,10 @@ struct Codec
 			voiced += v + 1;
 			t += v + 1;
 		}
-		int mixes = voiced * mix_width, pitch_level = 0, mix_level = 0, pw = 0, mw = 0, level;
+		int mixes = voiced * mix_width, pitch_level = 0, mix_level = 0, level;
 		images = 0;
 		if (voiced) {
-			pw = get_fixed(&ac, weight_max);
-			mw = pw < 0 ? -1 : get_fixed(&ac, weight_max);
-			pitch_level = mw < 0 ? -1 : get_fixed(&ac, pitch_max);
+			pitch_level = get_fixed(&ac, pitch_max);
 			mix_level = pitch_level < 0 ? -1 : get_fixed(&ac, int(mix_scale));
 			if (mix_level < 0)
 				return false;
@@ -609,11 +597,11 @@ struct Codec
 		for (int t = 0, n = 0; t < frames; ++t) {
 			if (voice->pitch[t] <= 0)
 				continue;
-			voice->pitch[t] = pitch_hertz(pit[t] / pitch_factor(pw) + pitch_level);
+			voice->pitch[t] = pitch_hertz(pit[t] / pitch_scale + pitch_level);
 			value *m = voice->mix + t * voice_type::mix_bands;
 			m[0] = 1;
 			for (int b = 0; b < mix_width; ++b)
-				m[1 + b] = std::min(std::max((mix[n * mix_width + b] / mix_factor(mw) + mix_level) / mix_scale, value(0)), value(1));
+				m[1 + b] = std::min(std::max((mix[n * mix_width + b] + mix_level) / mix_scale, value(0)), value(1));
 			++n;
 		}
 		const value *env = mix + mixes;

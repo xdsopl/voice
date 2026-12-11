@@ -52,7 +52,7 @@ void print(const voice_type *voice, int frames)
 }
 
 template <typename value, typename cmplx, int rate>
-int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, int bitrate, value noise, value hiss, int weight)
+int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, int bitrate, value noise, value hiss)
 {
 	typedef Voice<value, cmplx, rate> voice_type;
 	auto *voice = new voice_type();
@@ -92,7 +92,6 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, i
 				if (voice->pitch[t] > 0)
 					voice->pitch[t] = monotone;
 		auto *codec = new Codec<value, cmplx, rate>();
-		codec->pitch_weight = weight;
 		int capacity = bitrate > 0 ? int((long long)bitrate * length / rate / 8) : codec->bytes_max;
 		int bytes = codec->encode(*voice, capacity);
 		std::cerr << "coded: " << bytes << " bytes, " << int((long long)bytes * 8 * rate / std::max(length, 1)) << " bits per second" << std::endl;
@@ -171,14 +170,13 @@ int decode(const char *input_name, const char *output_name, value monotone, int 
 int main(int argc, char **argv)
 {
 	if (argc < 2 || argc > 8) {
-		std::cerr << "usage: " << argv[0] << " INPUT.wav [OUTPUT.wav [MONOTONE [BITRATE [NOISE [HISS [WEIGHT]]]]]]" << std::endl;
+		std::cerr << "usage: " << argv[0] << " INPUT.wav [OUTPUT.wav [MONOTONE [BITRATE [NOISE [HISS]]]]]" << std::endl;
 		std::cerr << "prints a line per 10 ms: seconds, pitch in Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics" << std::endl;
 		std::cerr << "and writes the synthesis to OUTPUT.wav, with all voiced frames at MONOTONE Hz if not zero," << std::endl;
 		std::cerr << "from the voice coded with at most BITRATE bits per second if not zero," << std::endl;
 		std::cerr << "with the noise of voiced frames at NOISE times its share, from 0 for all harmonic to 1 as analyzed, 0.5 by default," << std::endl;
 		std::cerr << "and the hiss above 8 kHz at HISS dB against the top of the envelope, 0 by default, none at -100," << std::endl;
-		std::cerr << "or the coded voice to OUTPUT.voice, all of it without BITRATE," << std::endl;
-		std::cerr << "coding the pitch at WEIGHT against the envelope, from 0 to 3, 2 by default, each one less leaving a plane of it to the envelope" << std::endl;
+		std::cerr << "or the coded voice to OUTPUT.voice, all of it without BITRATE" << std::endl;
 		std::cerr << "usage: " << argv[0] << " INPUT.voice [OUTPUT.wav [MONOTONE [BITRATE [NOISE [HISS [RATE]]]]]]" << std::endl;
 		std::cerr << "decodes the coded voice at RATE Hz, 16000, 44100 or 48000, 48000 by default, peeled to BITRATE bits per second if not zero," << std::endl;
 		std::cerr << "writes its synthesis to OUTPUT.wav, or the peeled bytes to OUTPUT.voice, and prints the analysis of that synthesis," << std::endl;
@@ -206,9 +204,8 @@ int main(int argc, char **argv)
 		std::cerr << "Unsupported sample rate " << rate << ", only 16000, 44100 and 48000 Hz for a coded voice." << std::endl;
 		return 1;
 	}
-	int weight = argc > 7 ? std::atoi(argv[7]) : 2;
-	if (weight < 0 || weight > 3) {
-		std::cerr << "WEIGHT goes from 0 to 3." << std::endl;
+	if (argc > 7) {
+		std::cerr << "RATE only goes with a coded voice." << std::endl;
 		return 1;
 	}
 	if (input_name[0] == '-' && input_name[1] == 0)
@@ -220,13 +217,13 @@ int main(int argc, char **argv)
 	}
 	switch (input_file.rate()) {
 	case 8000:
-		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone, bitrate, noise, hiss, weight);
+		return analyze<value, cmplx, 8000>(&input_file, output_name, monotone, bitrate, noise, hiss);
 	case 16000:
-		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone, bitrate, noise, hiss, weight);
+		return analyze<value, cmplx, 16000>(&input_file, output_name, monotone, bitrate, noise, hiss);
 	case 44100:
-		return analyze<value, cmplx, 44100>(&input_file, output_name, monotone, bitrate, noise, hiss, weight);
+		return analyze<value, cmplx, 44100>(&input_file, output_name, monotone, bitrate, noise, hiss);
 	case 48000:
-		return analyze<value, cmplx, 48000>(&input_file, output_name, monotone, bitrate, noise, hiss, weight);
+		return analyze<value, cmplx, 48000>(&input_file, output_name, monotone, bitrate, noise, hiss);
 	}
 	std::cerr << "Unsupported sample rate " << input_file.rate() << ", only 8000, 16000, 44100 and 48000 Hz." << std::endl;
 	return 1;

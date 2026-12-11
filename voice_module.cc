@@ -113,11 +113,6 @@ void set_hiss(float dB) { synth.hiss = dB; }
 __attribute__((visibility("default")))
 void set_views(int on) { voice.views = on; }
 
-/* the weights of the pitch and of the mix against the envelope for all coding from now on, 0 to 3, each one less leaving a
-   plane of it to the envelope, 2 as it starts */
-__attribute__((visibility("default")))
-void set_weights(int pitch, int mix) { codec.pitch_weight = pitch; codec.mix_weight = mix; }
-
 /* synthesize from the envelope and pitch of the latest analysis, with all voiced frames at monotone Hz, or as analyzed when monotone is zero,
    returns the number of samples in synthesis() */
 /* the mix of the latest analysis with its noise scaled by noise, kept in kept_mix, and as it was again */
