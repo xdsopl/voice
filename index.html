@@ -135,6 +135,7 @@ async function load(want) {
 	if (!modules[use]) {
 		const obj = await WebAssembly.instantiateStreaming(fetch("voice_" + use + ".wasm"));
 		obj.instance.exports.__wasm_call_ctors();
+		obj.instance.exports.set_views(1);
 		modules[use] = obj.instance.exports;
 	}
 	wasm = modules[use];

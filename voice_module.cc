@@ -108,6 +108,11 @@ float *envelope() { return voice.envelope; }
 __attribute__((visibility("default")))
 void set_hiss(float dB) { synth.hiss = dB; }
 
+/* whether analyze() paints the spectrogram from now on, for the views, or leaves it as it was, as it starts, which saves
+   a pass of the spectrum over all frames where only the coded voice is wanted */
+__attribute__((visibility("default")))
+void set_views(int on) { voice.views = on; }
+
 /* the weights of the pitch and of the mix against the envelope for all coding from now on, 0 to 3, each one less leaving a
    plane of it to the envelope, 2 as it starts */
 __attribute__((visibility("default")))

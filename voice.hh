@@ -123,6 +123,8 @@ struct Voice
 	// the amplitude in dB of a full scale sine of each harmonic of voiced frames
 	value harmonics[frames_max * harm_max];
 	unsigned char spectrogram[frames_max * bins];
+	// whether analyze() paints the spectrogram, which only the views need, as nothing else reads it
+	bool views = false;
 	// the edges and the centers of the bands in Hz
 	value band_edge[bands + 1], band_center[bands];
 	// the smooth envelope of each frame in dB, on the scale of the spectrogram: what a bin of noise of that density shows,
@@ -578,8 +580,10 @@ struct Voice
 		for (int t = 0; t < frames; ++t) {
 			candidates(t);
 			measure(t);
-			spectrum(t);
-			paint(t);
+			if (views) {
+				spectrum(t);
+				paint(t);
+			}
 		}
 		track();
 		for (int t = 0; t < frames; ++t) {

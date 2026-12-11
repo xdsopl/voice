@@ -15,6 +15,7 @@ README.md for usage and how it works.
   which does all of the analysis in `analyze()`: a high pass, the pitch
   candidates of each frame in `candidates()`, the energy in `measure()`, the
   power spectrum in `spectrum()` and its row of the spectrogram in `paint()`,
+  only when `views` is set, as nothing but the views of the page reads it,
   then the pitch track over the whole recording in `track()`, the
   harmonic amplitudes of the voiced frames in `harmonize()`, the smooth
   envelope of every frame in `smooth()` and the mix of harmonics and noise
@@ -680,7 +681,11 @@ so code must:
   was. Both take the noise of voiced frames at `noise` times its share, from
   all harmonic at 0 to as analyzed at 1, by `scale_noise()` of `Voice`: the
   noise slider of the page, at half by default. `set_hiss(dB)` sets `hiss` of the `Synth` for
-  all synthesis and decoding from then on. Less noise also costs fewer bits, and none at
+  all synthesis and decoding from then on. `set_views(on)` sets `views` of the
+  `Voice`, off as it starts, so a module used only to code voices skips
+  the spectrogram, a pass of the spectrum over all frames; the page turns
+  it on once it has instantiated a module. Natively it stays off, which
+  changed no line of the analysis and no byte of the coded voice. Less noise also costs fewer bits, and none at
   all saves the 70 to 95 bits per second of the mix for the envelope, again
   without a feature of the format: the decoder gets an all harmonic mix.
   Analyzed again, the synthesis at the full noise has about the harmonic
