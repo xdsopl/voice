@@ -93,7 +93,7 @@ int analyze(DSP::ReadPCM<value> *pcm, const char *output_name, value monotone, i
 					voice->pitch[t] = monotone;
 		auto *codec = new Codec<value, cmplx, rate>();
 		int capacity = bitrate > 0 ? int((long long)bitrate * length / rate / 8) : codec->bytes_max;
-		int bytes = codec->encode(*voice, value(0.25), capacity);
+		int bytes = codec->encode(*voice, capacity);
 		std::cerr << "coded: " << bytes << " bytes, " << int((long long)bytes * 8 * rate / std::max(length, 1)) << " bits per second" << std::endl;
 		if (coded) {
 			bool good = write_coded(output_name, codec->data, bytes);

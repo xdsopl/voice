@@ -363,7 +363,7 @@ so code must:
   then its changes, exactly: about 160 to 210 bits per second of speech, which
   left a short male voice undecodable below about 400 bits per second. Now the pitch is an
   image of one band over all frames, in quarters of a semitone above 50 Hz
-  minus their mean, eight steps to the quarter, a 32nd of a semitone, about
+  minus their mean, at the default weight eight steps to the quarter, a 32nd of a semitone, about
   3 cents, counting as a dB of the envelope, through the same wavelet and
   into the same bit planes, before the mix and the envelope in each plane.
   The unvoiced frames get the pitch on a line from the voiced frame before
@@ -467,15 +467,15 @@ so code must:
   bits of range as in the arithmetic branches of xdsopl/dwt, each bit in a
   context of its own kind. The fields of the head whose limits the format
   knows take as many bits as their largest value needs, each as likely:
-  the number of frames 13, up to 6001, the means of the pitch 8 and of the
+  the number of frames 13, up to 6001, the weights of the pitch and of the
+  mix 2 each, the means of the pitch 8 and of the
   mix 4, the mean of the envelope 9, from -300 to 100 dB, and the number of
   planes 5, up to 28. As Elias gamma codes, they took 2 to 4 bytes more of
   each of six recordings, which moved the spectra by up to 0.1 dB at 500
   bits per second on the shortest, 0.03 on another and at most 0.02 on the
-  rest. Other integers, the step and the voicing runs, are Elias gamma
+  rest. The voicing runs are Elias gamma
   codes of one more, the unary length in contexts by its position and the
-  bits after it as they are: the step, always one, takes 3 bits that way,
-  and the runs, mostly short, fewer than fixed widths would. Contexts for
+  bits after it as they are, mostly short, fewer than fixed widths would. Contexts for
   the bits after the length of the runs saved less than a bit on each of
   six recordings, as there are only 9 to 82 runs to learn from. The probability of a context moves a 32nd of the way to each bit, in
   steps of 1/4096: counting the zeros over a window of 64 or 256 bits, as the
@@ -498,18 +498,36 @@ so code must:
   of 1/256 costs too much on the long runs of zeros of the top planes. More
   contexts, by more neighbours, by the finest subbands or for the first bit
   after a coefficient became significant, gained less than 1%.
+- The step of the envelope was in the head, in quarters of a dB, always
+  one, as an Elias gamma code of 3 bits. A step of a power of two times
+  another wrote the same stream but for the number of planes, as the bit
+  planes are cut anyway, and others only moved the grid, better on one
+  recording and worse on another. In its place, when a frame is voiced, the
+  head has the weights of the pitch and of the mix against the envelope,
+  from 0 to 3, 2 by default, which coded as before. The scale of each is
+  only an offset of its planes: halving it gives it exactly the bits it got
+  at half the bitrate before. The best split depends on the voice, its
+  length and the bitrate, so the encoder chooses it. On the recordings of
+  the examples at 500 bits per second, a pitch weight of 1 instead of 2
+  took the envelope over loud frames 0.14 dB closer on Rick, 0.08 on Roboto
+  and 0.41 on "test one two", while the pitch went from 17 to 28, 17 to 25
+  and 37 to 49 cents RMS from the analyzed one, and at 125 bits per second
+  "test one two", whose envelope got no bits at all at 2, got 4 dB closer
+  at 1, and 5 at 0. The weight of the mix moves the same way. As a peeled
+  voice keeps the weights it was coded with, they must suit every bitrate
+  it is peeled to. `set_weights()` of the module sets them for `encode()`.
 - The format of the coded voice is frozen, until it changes for good. The
   mix and then the pitch went into the bit planes of the envelope, and the
   DCT took the place of the wavelet over the bands of the envelope and then
   came over those of the mix, the start of each subband went into
   the planes, the head took fixed widths, and the contexts came to learn
-  faster at the start. The examples of the format before the start bits
+  faster at the start, and the weights took the place of the step. The examples of the format before the start bits
   decode to something else rather than being refused: without the numbers
   of planes, little of a stream can be wrong, while those of the head
   before fixed widths are refused. It has no header, magic or
   version, as the container it goes into knows it. In order: the number of
-  frames and the step of the envelope in quarters of a dB, always one, the
-  voicing runs, the means of the pitch and of the mix when a frame is voiced,
+  frames, the voicing runs, the weights and the means of the pitch and of
+  the mix when a frame is voiced,
   the mean of the envelope, the number of planes, the fields of fixed width
   among them as above, and then the images of all
   three, the pitch first and the envelope last, in the same bit planes, with
@@ -519,14 +537,14 @@ so code must:
   DCTs over the bands of the envelope and of the mix and their groups, the
   order of the
   subbands and of the coefficients within them, their weights, the dead zone,
-  the scales of the pitch and of the mix, the 32 bands and 8 mix bands up to 8
+  the scales of the pitch and of the mix at each weight, the step of the envelope, the 32 bands and 8 mix bands up to 8
   kHz, and frames of 10 ms. The encoder may choose differently within it, as
   a better analysis does, and the decoder may make more of it, such as the
   bias of what it lacks or the synthesis. The decoder refuses what no encoder
   writes: more than 6001 frames, a mean of the pitch outside 0 to 159 quarters of a semitone, 50 to
   497.6 Hz, and keeps the pitch within 50 to 500 Hz, a mean of the mix
-  outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB, a step
-  above 400 quarters or more than 28 planes, planes of which no subband
+  outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB,
+  or more than 28 planes, planes of which no subband
   starts in the first, a mean of the envelope other than zero without
   frames, as the encoder takes the mean of none as zero, and keeps the
   envelope within
