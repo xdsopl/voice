@@ -413,7 +413,12 @@ so code must:
   coefficient becomes significant, with its sign when it does, then a bit
   more of each that already was. Each subband skips the planes above its
   largest coefficient: in each plane, each subband that hasn't started yet
-  takes a bit in a context of its own, whether it starts there. The number
+  takes a bit, whether it starts there, in a context for each image and
+  whether the subband before it in the image has started, the first of
+  each image as if it had: in a single context, the start bits took 10 to
+  25 bits more of each of the recordings of the examples, which got the
+  envelope over loud frames of "test one two", 1.2 seconds, 0.27 dB further
+  at 250 and 500 bits per second, and the others within 0.05 dB. The number
   of planes of each subband, which went before all planes as Elias gamma
   codes, came to about 225 to 340 bits before the adaptive contexts,
   whatever the bitrate, against the 608 bits of the shortest recording,
@@ -520,8 +525,8 @@ so code must:
   mix and then the pitch went into the bit planes of the envelope, and the
   DCT took the place of the wavelet over the bands of the envelope and then
   came over those of the mix, the start of each subband went into
-  the planes, the head took fixed widths, and the contexts came to learn
-  faster at the start, and the weights took the place of the step. The examples of the format before the start bits
+  the planes, the head took fixed widths, the contexts came to learn
+  faster at the start, the start bits got contexts of their own, and the weights took the place of the step. The examples of the format before the start bits
   decode to something else rather than being refused: without the numbers
   of planes, little of a stream can be wrong, while those of the head
   before fixed widths are refused. It has no header, magic or

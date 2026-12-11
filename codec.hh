@@ -254,12 +254,20 @@ struct Codec
 		pitch_ctx = mix_ctx + image_contexts,
 		unvoiced_ctx = pitch_ctx + image_contexts,
 		voiced_ctx = unvoiced_ctx + ACBase::number_contexts,
-		// whether a subband that hasn't started yet starts in this plane
+		// whether a subband that hasn't started yet starts in this plane, for each image, by whether the subband
+		// before it in the image has started, the first of each image as if it had
 		start_ctx = voiced_ctx + ACBase::number_contexts,
-		contexts = start_ctx + 1
+		contexts = start_ctx + 6
 	};
 	typedef ACWriter<contexts> ac_writer;
 	typedef ACReader<contexts> ac_reader;
+	// the context of whether subband s starts, given whether the one before it has
+	int start_context(int s, bool before)
+	{
+		int image = sub_base[s] == pitch_ctx ? 0 : sub_base[s] == mix_ctx ? 1 : 2;
+		bool first = !s || sub_base[s - 1] != sub_base[s];
+		return start_ctx + 2 * image + (first || before);
+	}
 	// the bits a number from 0 to max takes, as the fields of the head whose limits the format knows take that many,
 	// each as likely, where an Elias gamma code took 10 to 30 bits more of the head
 	static constexpr int bits_for(int max)
@@ -396,7 +404,7 @@ struct Codec
 		put_fixed(ac, planes, planes_max);
 		for (int plane = planes - 1; plane >= 0; --plane) {
 			for (int s = 0; s < subbands; ++s) {
-				if (plane + 1 >= sub_planes[s] && ac->put(plane + 1 == sub_planes[s], start_ctx))
+				if (plane + 1 >= sub_planes[s] && ac->put(plane + 1 == sub_planes[s], start_context(s, s && plane < sub_planes[s - 1])))
 					return false;
 				if (plane < sub_planes[s] && encode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, sub_base[s]))
 					return false;
@@ -421,7 +429,7 @@ struct Codec
 		for (int plane = planes - 1, done = 0; plane >= 0 && !done; --plane) {
 			for (int s = 0; s < subbands; ++s) {
 				if (!sub_planes[s]) {
-					int starts = ac->get(start_ctx);
+					int starts = ac->get(start_context(s, s && sub_planes[s - 1]));
 					if (starts < 0) {
 						done = 1;
 						break;
