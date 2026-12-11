@@ -46,6 +46,10 @@ struct Codec
 	// the mix in tenths of the power, as a change of a tenth at a share of a half changes the harmonics and the noise
 	// by about a dB, so it is coded on the scale of the envelope in dB, with the same steps, and its mean as a whole number
 	static constexpr value mix_scale = 10;
+	// the share of the noise in each mix band above the lowest against their mean, in the voiced frames of 40 voices of
+	// LibriSpeech, within 0.05 to 0.09 of it on most of them and 0.2 in the top band, which the decoder gives the mean
+	// of the mix when it got none of its coefficients
+	static constexpr value mix_profile[mix_width] = { 0.334, 0.610, 0.814, 0.976, 1.164, 1.399, 1.703 };
 	static const int bytes_max = 1 << 20;
 	uint8_t data[bytes_max];
 	value temp[coefs_max], line[frames_max];
@@ -592,6 +596,12 @@ struct Codec
 		if (!decode_images(&ac))
 			return false;
 		const value *pit = temp, *mix = temp + (voiced ? frames : 0);
+		// without a bit of the mix, the mean alone made the noise as strong in every band, from the lowest, where a
+		// voice is all but harmonic
+		bool mix_none = true;
+		for (int s = 0; s < subbands; ++s)
+			if (sub_base[s] == mix_ctx && sub_planes[s])
+				mix_none = false;
 		for (int i = 0; i < frames * voice_type::mix_bands; ++i)
 			voice->mix[i] = 0;
 		for (int t = 0, n = 0; t < frames; ++t) {
@@ -600,8 +610,10 @@ struct Codec
 			voice->pitch[t] = pitch_hertz(pit[t] / pitch_scale + pitch_level);
 			value *m = voice->mix + t * voice_type::mix_bands;
 			m[0] = 1;
-			for (int b = 0; b < mix_width; ++b)
-				m[1 + b] = std::min(std::max((mix[n * mix_width + b] + mix_level) / mix_scale, value(0)), value(1));
+			for (int b = 0; b < mix_width; ++b) {
+				value share = mix_none ? 1 - (1 - mix_level / mix_scale) * mix_profile[b] : (mix[n * mix_width + b] + mix_level) / mix_scale;
+				m[1 + b] = std::min(std::max(share, value(0)), value(1));
+			}
 			++n;
 		}
 		const value *env = mix + mixes;

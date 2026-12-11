@@ -631,6 +631,19 @@ so code must:
   about as close and the envelope over loud frames got up to 0.4 dB further
   at 300 to 600 bits per second, more subbands costing more bits to skip
   their planes and to learn their contexts.
+- When the mix gets none of its coefficients, below about 250 bits per
+  second, the decoder has only its mean, which made the noise as strong in
+  every band from 260 Hz up, where a voice is all but harmonic, and the
+  voice noisy. Then it shares the noise of the mean out by `mix_profile`,
+  the share of each band against the mean in the voiced frames of 40 voices
+  of LibriSpeech, within 0.05 to 0.09 of it on most voices, from 0.33 of
+  the mean in the lowest band to 1.7 in the top one. Over those voices and
+  the recordings of the examples, the decoded mix got from 1.45 to 1.08
+  tenths RMS from the analyzed one at 125 bits per second, 1.50 to 1.07 in
+  the bands up to 1 kHz, and on 10 of 43 voices at 250, as on Roboto and
+  "test one two", never further, and nothing changes once the mix has a
+  plane. This is the decoder only: the format and every coded voice stay
+  as they were.
 - The harmonics all derive from one phasor at the pitch, kept on the unit
   circle, times a fixed random phase per harmonic, so they stay coherent, a
   change of pitch can't break the phase, and the waveform doesn't peak as a
