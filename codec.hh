@@ -254,7 +254,9 @@ struct Codec
 		// whether a subband that hasn't started yet starts in this plane, for each image, by whether the subband
 		// before it in the image has started, the first of each image as if it had
 		start_ctx = voiced_ctx + ACBase::number_contexts,
-		contexts = start_ctx + 6
+		// whether the voicing ends after a run
+		end_ctx = start_ctx + 6,
+		contexts = end_ctx + 1
 	};
 	typedef ACWriter<contexts> ac_writer;
 	typedef ACReader<contexts> ac_reader;
@@ -472,22 +474,25 @@ struct Codec
 		capacity = std::min(std::max(capacity, 1), bytes_max);
 		BitWriter bits(data, capacity);
 		ac_writer ac(&bits);
-		// the frames of 10 ms, which mean the same at every rate, so the voice decodes at any of them
-		put_fixed(&ac, frames, frames_max);
-		// the voicing as alternating runs, starting with an unvoiced one
+		// the voicing as alternating runs, starting with an unvoiced one, each followed by whether it is the last, so
+		// the runs give the number of frames of 10 ms, which mean the same at every rate, so the voice decodes at any of them
 		int voiced = 0;
-		for (int t = 0; t < frames;) {
+		for (int t = 0;;) {
 			int u = t;
 			while (u < frames && voice.pitch[u] <= 0)
 				++u;
 			ac.put_number(u - t, unvoiced_ctx);
+			ac.put(u == frames, end_ctx);
 			if (u == frames)
 				break;
 			int v = u;
 			while (v < frames && voice.pitch[v] > 0)
 				++v;
 			ac.put_number(v - u - 1, voiced_ctx);
+			ac.put(v == frames, end_ctx);
 			voiced += v - u;
+			if (v == frames)
+				break;
 			t = v;
 		}
 		// the pitch of all frames and the mix of the voiced frames, one after the other, as images of their own minus
@@ -549,32 +554,38 @@ struct Codec
 	{
 		BitReader bits(data, std::min(bytes, bytes_max));
 		ac_reader ac(&bits);
-		int frames = get_fixed(&ac, frames_max);
-		if (frames < 0)
-			return false;
+		// voiced frames are marked for now, and get their pitch from the image, the runs up to frames_max, of which only
+		// the first unvoiced one can be empty
+		int frames = 0, voiced = 0;
+		while (1) {
+			int u = ac.get_number(unvoiced_ctx);
+			if (u < 0 || frames + u > frames_max || (frames && !u))
+				return false;
+			for (int i = frames; i < frames + u; ++i)
+				voice->pitch[i] = 0;
+			frames += u;
+			int end = ac.get(end_ctx);
+			if (end < 0)
+				return false;
+			if (end)
+				break;
+			int v = ac.get_number(voiced_ctx);
+			if (v < 0 || frames + v + 1 > frames_max)
+				return false;
+			for (int i = frames; i <= frames + v; ++i)
+				voice->pitch[i] = 1;
+			voiced += v + 1;
+			frames += v + 1;
+			end = ac.get(end_ctx);
+			if (end < 0)
+				return false;
+			if (end)
+				break;
+		}
 		// as long as the last frame reaches, up to the sample before the center of the next
 		int length = frames ? std::min(frames * hop - 1, int(voice_type::audio_max)) : 0, coefs = frames * bands;
 		voice->length = length;
 		voice->frames = frames;
-		// voiced frames are marked for now, and get their pitch from the image
-		int voiced = 0;
-		for (int t = 0; t < frames;) {
-			int u = ac.get_number(unvoiced_ctx);
-			if (u < 0 || t + u > frames)
-				return false;
-			for (int i = t; i < t + u; ++i)
-				voice->pitch[i] = 0;
-			t += u;
-			if (t == frames)
-				break;
-			int v = ac.get_number(voiced_ctx);
-			if (v < 0 || t + v + 1 > frames)
-				return false;
-			for (int i = t; i <= t + v; ++i)
-				voice->pitch[i] = 1;
-			voiced += v + 1;
-			t += v + 1;
-		}
 		int mixes = voiced * mix_width, pitch_level = 0, mix_level = 0, level;
 		images = 0;
 		if (voiced) {
