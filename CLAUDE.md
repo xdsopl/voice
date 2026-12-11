@@ -118,6 +118,12 @@ README.md for usage and how it works.
   the first, and `check.mjs` decodes them with each module, whole and
   peeled to 500 bits per second. They stay as they are: as the format is
   frozen, they must decode however the analysis or the encoder changes.
+  When the weights took the place of the step and the start bits got
+  contexts, all three were coded again the same way from the recordings,
+  read as 16 bit WAV files. Coded so with the format before, they matched
+  the examples up to about 1100 to 2100 bits per second, but not in the
+  finer planes, as the samples the page had coded them from differed a
+  little.
   Don't recode them, and don't commit the recordings.
 - `check.mjs`: the Node.js check of the module and the native program (see
   "Building and testing").
