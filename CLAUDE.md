@@ -45,7 +45,9 @@ README.md for usage and how it works.
   the bitrate, from 0 to 1, 0.5 by default, scales the noise of voiced frames for the
   synthesis and the encoder alike, by `scale_noise()`, and a hiss after the
   noise, in dB against the top of the envelope, 0 by default, sets the noise
-  above 8 kHz of the synthesis, none at -100 or below. An output ending in
+  above 8 kHz of the synthesis, none at -100 or below, and a weight after
+  the hiss, from 0 to 3, 2 by default, the `pitch_weight` the encoder codes
+  the pitch at. An output ending in
   `.voice` gets the coded bytes instead, all of the voice without a
   bitrate. An input ending in `.voice` is decoded at the rate after the
   hiss, 16000, 44100 or 48000 Hz, 48000 by default, peeled to the bitrate
@@ -527,7 +529,11 @@ so code must:
   "test one two", whose envelope got no bits at all at 2, got 4 dB closer
   at 1, and 5 at 0. The weight of the mix moves the same way. As a peeled
   voice keeps the weights it was coded with, they must suit every bitrate
-  it is peeled to. `set_weights()` of the module sets them for `encode()`.
+  it is peeled to. `set_weights()` of the module sets them for `encode()`,
+  and the pitch weight slider of the page in the coded group and the
+  argument of `analyze` after the hiss set that of the pitch, to choose it
+  by listening, while the mix stays at 2. The page codes at the slider
+  whenever it synthesizes coded or saves the coded voice, and doesn't keep it.
 - The format of the coded voice is frozen, until it changes for good. The
   mix and then the pitch went into the bit planes of the envelope, and the
   DCT took the place of the wavelet over the bands of the envelope and then

@@ -72,6 +72,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 <legend>coded</legend>
 <label><input type="checkbox" id="coded"> synthesize coded</label>
 <label>with <input type="range" id="bitrate" min="-20" max="30" value="13"> <span id="bitrate-value"></span></label>
+<label>pitch weight <input type="range" id="pitch-weight" min="0" max="3" value="2" title="the weight of the pitch against the envelope, each step left leaving a bit plane of the pitch to the envelope"> <span id="pitch-weight-value"></span></label>
 <button id="save-coded" disabled>save coded</button>
 </fieldset>
 </div>
@@ -668,18 +669,19 @@ function peeled_bytes() {
    kept until the monotone or the bitrate changes */
 function synthesis() {
 	const monotone = $("monotone").checked ? Number($("monotone-pitch").value) : 0;
-	const bits = $("coded").checked ? bitrate() : 0, noise = noise_amount(), hiss = hiss_level();
-	if (!result.synthesis || result.synthesis.monotone != monotone || result.synthesis.bits != bits || result.synthesis.noise != noise || result.synthesis.hiss != hiss) {
+	const bits = $("coded").checked ? bitrate() : 0, noise = noise_amount(), hiss = hiss_level(), weight = pitch_weight();
+	if (!result.synthesis || result.synthesis.monotone != monotone || result.synthesis.bits != bits || result.synthesis.noise != noise || result.synthesis.hiss != hiss || result.synthesis.weight != weight) {
 		let length, bytes = 0;
 		wasm.set_hiss(hiss);
 		if (bits) {
+			wasm.set_weights(weight, 2);
 			bytes = wasm.encode(bits, monotone, noise);
 			length = wasm.synthesize_coded(monotone, bytes);
 		} else {
 			length = wasm.synthesize(monotone, noise);
 		}
 		const samples = length < 0 ? new Float32Array(result.samples.length) : new Float32Array(wasm.memory.buffer, wasm.synthesis(), length).slice();
-		result.synthesis = { monotone, bits, noise, hiss, bytes, failed: length < 0, samples };
+		result.synthesis = { monotone, bits, noise, hiss, weight, bytes, failed: length < 0, samples };
 		show_bitrate();
 	}
 	return result.synthesis.samples;
@@ -1166,15 +1168,17 @@ $("save").addEventListener("click", () => {
 	if (result)
 		save_wav(result.samples, "voice.wav");
 });
-/* the bytes of the voice coded at the bitrate, at the monotone when it is on, as the decoder reads them */
+/* the bytes of the voice coded at the bitrate and the pitch weight, at the monotone when it is on, as the decoder reads them */
 $("save-coded").addEventListener("click", () => {
 	if (!result)
 		return;
 	const monotone = $("monotone").checked ? Number($("monotone-pitch").value) : 0;
-	const bits = bitrate(), bytes = wasm.encode(bits, monotone, noise_amount());
+	const bits = bitrate(), weight = pitch_weight();
+	wasm.set_weights(weight, 2);
+	const bytes = wasm.encode(bits, monotone, noise_amount());
 	const link = document.createElement("a");
 	link.href = URL.createObjectURL(new Blob([new Uint8Array(wasm.memory.buffer, wasm.coded(), bytes).slice()], { type: "application/octet-stream" }));
-	link.download = "voice_" + bits + (monotone ? "_monotone" : "") + ".voice";
+	link.download = "voice_" + bits + (weight != 2 ? "_pitch" + weight : "") + (monotone ? "_monotone" : "") + ".voice";
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
@@ -1193,6 +1197,13 @@ function noise_amount() {
 }
 function show_noise() {
 	$("noise-value").textContent = $("noise").value + "%";
+}
+/* the weight of the pitch against the envelope from 0 to 3, 2 by default */
+function pitch_weight() {
+	return Number($("pitch-weight").value);
+}
+function show_pitch_weight() {
+	$("pitch-weight-value").textContent = $("pitch-weight").value;
 }
 /* the hiss above 8 kHz in dB against the top of the envelope, -100 for none, all the way left */
 function hiss_level() {
@@ -1226,11 +1237,12 @@ function show_peel() {
 	}
 	$("peel-value").textContent = text;
 }
-/* a change of the monotone, the noise, the hiss or the bitrate while the synthesis plays goes on from where it is,
+/* a change of the monotone, the noise, the hiss, the bitrate or the pitch weight while the synthesis plays goes on from where it is,
    and of the peel or the hiss while the decoded voice plays too */
 function synthesis_changed(event) {
 	show_monotone();
 	show_noise();
+	show_pitch_weight();
 	show_hiss();
 	show_bitrate();
 	show_peel();
@@ -1243,8 +1255,9 @@ $("monotone-pitch").addEventListener("input", show_monotone);
 $("noise").addEventListener("input", show_noise);
 $("hiss").addEventListener("input", show_hiss);
 $("bitrate").addEventListener("input", show_bitrate);
+$("pitch-weight").addEventListener("input", show_pitch_weight);
 $("peel").addEventListener("input", show_peel);
-for (const id of ["monotone-pitch", "monotone", "noise", "hiss", "peel", "bitrate", "coded"])
+for (const id of ["monotone-pitch", "monotone", "noise", "hiss", "peel", "bitrate", "pitch-weight", "coded"])
 	$(id).addEventListener("change", synthesis_changed);
 
 function show_top() {
@@ -1261,6 +1274,7 @@ window.addEventListener("resize", draw);
 show_top();
 show_monotone();
 show_noise();
+show_pitch_weight();
 show_hiss();
 show_bitrate();
 show_peel();

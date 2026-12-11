@@ -56,6 +56,12 @@ And with a hiss after the noise, the level of the noise above 8 kHz in dB agains
 ./analyze voice.wav coded.wav 0 1200 0.5 6
 ```
 
+And with a weight of the pitch after the hiss, from 0 to 3, 2 by default, each one less leaving a bit plane of the pitch to the envelope, here coded with a coarser pitch and a finer envelope:
+
+```
+./analyze voice.wav coded.wav 0 500 0.5 0 1
+```
+
 With an output file ending in `.voice`, it writes the coded voice itself, the bytes the page saves and opens, here at 4000 bits per second, and all of it without a bitrate:
 
 ```
@@ -102,6 +108,7 @@ A coded voice decodes at any of them.
 The views show the spectrogram with the harmonics, the mix of harmonics and noise in each band of voiced frames, the tracked pitch with all the candidates, the energy, voicing and voiced frames, and the spectrum of the frame under the pointer with its harmonics, smooth envelope, pitch and the nearest note.
 Click to set where playback starts, drag or use the wheel with shift to pan, the wheel to zoom and double click to see all.
 Play the original recording, the decoded `.voice` file or the synthesis, with or without a monotone, which starts at the median pitch of the voice, as analyzed or coded with 125 to 4000 bits per second, and save any of them as WAV.
+The pitch weight sets how many bits the coded voice spends on the pitch against the envelope, from 0 for the fewest to 3 for the most, 2 by default, and is coded with it.
 A monotone is coded as one: its pitch costs next to nothing, and leaves 100 to 165 bits per second more to the envelope.
 The noise slider sets how much of the noise of voiced frames the synthesis and the coded voice keep, from all harmonic to as analyzed, half by default: less noise also leaves its bits to the envelope. The hiss slider sets the noise above 8 kHz, at 44100 and 48000 Hz, against the top of the envelope, from off to +12 dB, for the decoded `.voice` file and the synthesis alike: it costs no bits and the page keeps it. The original WAV group plays the recording or audio file as it is, the original VOICE group the opened `.voice` file, decoded at the hiss and peeled to the bitrate of its slider, from 125 to 4000 bits per second or off, all the way right, where an opened file starts, and the synthesis group what the module makes of the analysis.
 Peeling keeps only the first bytes of the file, as many as that bitrate allows over its length: as the bit planes go from coarse to fine, they are exactly the bytes an encoder at that bitrate writes, so a file coded at 4000 bits per second holds all the lower bitrates, and the slider plays any of them, while the views show the analysis of all of the file.
