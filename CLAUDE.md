@@ -241,6 +241,12 @@ so code must:
   so the pitch tracker can look at all frames before it decides any of them.
   Keep it that way: the whole recording is what later coding is meant to
   exploit.
+- The coded voice is for store and forward only, never for streaming, and
+  goes over a link that delivers it all or nothing, without errors. It is
+  meant for heavy compression, where each bit counts: spend none on
+  resilience, such as resync points, restarting the coder, redundancy or a
+  header, nor on latency, such as coding in blocks of time. A single wrong
+  bit may ruin the whole voice, and that is fine.
 - The page analyzes at 16000 Hz, the rate of wide band speech, or at 44100
   or 48000 Hz, the rates of most recordings and audio devices, so they need
   no resampling: a module for each, built from
