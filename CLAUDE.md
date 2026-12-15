@@ -66,7 +66,12 @@ README.md for usage and how it works.
   mechanical noise: the tap numbers its chunks by the frames of the context,
   and the events map to those by `currentTime` and the delay of the sound
   to the page, from the browser's latency of the microphone until set: one
-  browser came about 70 ms short. The cuts and the delay are kept in
+  browser came about 70 ms short. A recording is made louder, unless
+  louder is unticked, by `louder()`: scaled so all but its loudest
+  thousandth of samples reach 90% of full scale, at most 32 times (30 dB),
+  never quieter, clipped, the gain in the status, as the microphone has no
+  automatic gain, which would pump the level of the analysis, and an
+  iPhone's comes in quiet. The cuts, the delay and louder are kept in
   `localStorage`. Or it opens an audio
   file, decodes it with an `OfflineAudioContext` at the rate of the module
   it runs, mixing it to mono, runs the module, copies its results and draws the views: the spectrogram with the
