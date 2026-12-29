@@ -520,7 +520,13 @@ so code must:
   high, still 1 and 1.5 dB at 2000. So the decoder expands the envelope of
   each frame in dB around its mean over `postfilter_half` bands, 2, to
   either side, by a gain from the bits per second it got: 1.75 up to 800,
-  then linear to 1.15 at 2000 and to none at 3000. This takes back only a
+  then linear to 1.15 at 2000 and to none at 3000. With version 2, which
+  keeps more of the formants, that sharpened them too much from 800 on, so
+  now it is 1.75 up to 500, then linear to 1.2 at 1200 and to none at 2400,
+  which leaves about the contrast version 1 had: over 136 recordings of 17
+  languages, 3.8 dB lost at 500 bits per second against 4.6, 1.7 against 1.3
+  at 800, 1.6 against 0.4 at 1200 and 1.3 against 1.1 at 2000, with the error
+  at the peaks 0.5, 0.4, 0.5 and 0.2 dB smaller. This takes back only a
   part of what was lost, as most of the detail of the formants isn't in
   the bits at low bitrates, and raises the error of the envelope on loud
   frames: over five recordings of three voices, the contrast lost at the

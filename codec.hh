@@ -744,12 +744,12 @@ struct Codec
 	// the gain of the postfilter for the bits per second the decoder got: the fewer, the flatter the decoded formants
 	static value postfilter_gain(value bitrate)
 	{
-		if (bitrate <= 800)
+		if (bitrate <= 500)
 			return value(1.75);
-		if (bitrate <= 2000)
-			return value(1.75) - value(0.6) * (bitrate - 800) / 1200;
-		if (bitrate <= 3000)
-			return value(1.15) - value(0.15) * (bitrate - 2000) / 1000;
+		if (bitrate <= 1200)
+			return value(1.75) - value(0.55) * (bitrate - 500) / 700;
+		if (bitrate <= 2400)
+			return value(1.2) - value(0.2) * (bitrate - 1200) / 1200;
 		return 1;
 	}
 	// the envelope of each frame in dB expanded by gain around its mean over postfilter_half bands to either side,
