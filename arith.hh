@@ -14,14 +14,14 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 struct ACContext
 {
 	static const int bits = 24, factor = 1 << bits;
-	// it starts as if it had seen this many bits before, and never counts more than the last of them
+	// it mostly starts as if it had seen this many bits before, and never counts more than the last of them
 	static const int start = 100, limit = 250;
 	int freq, seen;
 	// prob in 1/65536
-	void init(int prob)
+	void init(int prob, int already = start)
 	{
 		freq = prob << (bits - 16);
-		seen = start;
+		seen = already;
 	}
 	int prob() const
 	{

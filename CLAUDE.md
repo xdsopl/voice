@@ -274,14 +274,14 @@ so code must:
 - Measure a change of the codec on many languages, not only on the mean but
   on each, and take it only if none falls behind. Against version 1, for the
   envelope over loud frames, within 30 dB of the loudest, as close without the
-  postfilter, version 2 takes 12% fewer bytes in the mean of the languages at
-  250 bits per second, 13 at 500, 10 at 800, 13 at 1200, 11 at 2000 and 10 at
-  4000, in each of them 9 to 17% at 250 and 9 to 16% at 500, and on all of 204
-  recordings fewer at 500, the least 2%, and more on 5 at 250. At the same
-  bitrate, over 136 recordings, the envelope got from 7.28 to 6.80 dB RMS at
-  250, 5.15 to 4.80 at 500, 3.93 to 3.73 at 800 and 2.43 to 2.27 at 2000, the
-  pitch from 41 to 35 cents RMS at 250 and 24 to 23 at 500, and the mix stayed
-  about as close or got closer. These are adults, most of them reading:
+  postfilter, version 2 takes 14% fewer bytes in the mean of the languages at
+  250 bits per second, 15 at 500, 12 at 800, 14 at 1200, 12 at 2000 and 10 at
+  4000, in each of them 11 to 20% at 250 and 10 to 19% at 500, and on all of
+  204 recordings fewer at 500, the least 4%, and more on one at 250. At the
+  same bitrate, over 136 recordings, the envelope got from 7.28 to 6.72 dB RMS
+  at 250, 5.15 to 4.75 at 500, 3.93 to 3.69 at 800 and 2.43 to 2.25 at 2000,
+  the pitch from 41 to 35 cents RMS at 250 and 24 to 22 at 500, and the mix
+  stayed about as close or got closer. These are adults, most of them reading:
   children, old and ill voices, whispering and noise weren't measured.
 - Whether a coefficient becomes significant in a plane takes the context of
   the plane against how large the coefficients at its place are, in half
@@ -294,12 +294,25 @@ so code must:
   learning, version 2 was 0.3 dB further than version 1 at 250 bits per
   second. The contexts start from one curve, `odds`, for magnitudes that fall
   off exponentially, each step of the neighbourhood counting as a half plane.
+- The reader knows the voicing before the envelope, and where a voice starts
+  or stops, its envelope changes as well. So `find_changes()` compares the
+  voiced frames in the middle of the span of each coefficient over time with
+  those to both sides, much as the wavelet does, and the size of that is
+  learned as another part of how large the coefficients are, and which way
+  each of the coarse bands goes with it as the context of its sign. That took
+  about 1.5% fewer bytes. How the envelopes of voiced and unvoiced frames
+  differ, sent in the head, cost as much as it saved. A learned size for each
+  band and level together, other biases of what is unknown, or other speeds of
+  learning did nothing.
+- The means in the head are in steps of 8, as the coefficients have the rest of
+  them anyway, which saves 6 bits.
 - `mix_profile`, which the decoder of version 1 had measured on 40 voices of
   LibriSpeech, now rises evenly over the bands, from a quarter of the mean of
   the noise to 1.75 of it, and the mix is always coded against it.
 - The next bit coded is the one worth the most, by how much closer it brings
   the voice on average for what it takes, from the probability of its context,
-  `worth()`, in turns of a quarter of a plane. Bits of any band, level, plane
+  `worth()`, in turns of an eighth of a plane, which came 0.03 dB closer at 500
+  bits per second than quarters. Bits of any band, level, plane
   or image so come in one order, which the decoder follows as it knows the
   same contexts. Everything it decides by is an integer, so it comes out the same at
   every rate, natively and in the module. Without start bits, the many zeros
@@ -611,7 +624,7 @@ so code must:
   planes, and then the bits of the coefficients of all three images, those
   worth the most first. Once released, don't change what the encoder writes
   or how the decoder reads it: the contexts, what they start
-  from and how they adapt, `rule()` and `learn()`, the widths of the fields of the head, the wavelet over time and
+  from and how they adapt, `rule()`, `learn()` and `find_changes()`, the widths of the fields of the head, the wavelet over time and
   its levels, the transforms and their groups, the turns and `worth()`, the
   order of the subbands and of the coefficients within them, their weights,
   the dead zone, the scales of the pitch and of the mix, `mix_profile`, the
@@ -619,8 +632,8 @@ so code must:
   of 10 ms. The encoder may choose differently within it, as a better analysis
   does, and the decoder may make more of it, such as the bias of what it lacks
   or the synthesis. The decoder refuses runs of more than 6001 frames, a mean
-  of the pitch outside 0 to 159 quarters of a semitone, a mean of the mix
-  outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB, more
+  of the pitch above 152 quarters of a semitone, a mean of the mix above 10
+  tenths, a mean of the envelope above 100 dB, more
   than 28 planes, and planes of which no coefficient can be in the first, and
   keeps the pitch within 50 to 500 Hz and the envelope within -300 to 100 dB,
   which the encoder clamps it to. The codec needs at least 16000 Hz, as the
