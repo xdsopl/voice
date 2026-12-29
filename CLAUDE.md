@@ -28,13 +28,13 @@ README.md for usage and how it works.
   mix for voiced ones.
 - `codec.hh`: the `Codec` struct, which codes the voicing, the pitch, the mix
   and the smooth envelope of a `Voice` into its `data` in `encode()`, the
-  wavelet coefficients of the mix and of the envelope in bit planes in
+  coefficients of the pitch, of the mix and of the envelope bit by bit in
   `encode_images()`, and gets them back into a
   `Voice` in `decode()`, from as many of the bytes as there are.
-- `cdf97.hh`, `bits.hh`: the CDF 9/7 wavelet by lifting, and the bit writer
-  and reader with the binary arithmetic coder over them, its adaptive
-  contexts and its Elias gamma codes of integers, ported from
-  [xdsopl/dwt](https://github.com/xdsopl/dwt) and its arithmetic branches.
+- `cdf97.hh`: the CDF 9/7 wavelet by lifting, ported from
+  [xdsopl/dwt](https://github.com/xdsopl/dwt).
+- `arith.hh`: the binary arithmetic coder over a byte buffer and its adaptive
+  contexts, ported from [xdsopl/photo](https://github.com/xdsopl/photo).
 - `analyze.cc`: the native program, which reads a WAV file at 8000, 16000,
   44100 or 48000 Hz, mixes it to mono and prints a line per frame: seconds, pitch in
   Hz (zero when unvoiced), voicing, energy in dB and the number of harmonics.
@@ -255,6 +255,60 @@ so code must:
   so the pitch tracker can look at all frames before it decides any of them.
   Keep it that way: the whole recording is what later coding is meant to
   exploit.
+- Nothing in the codec is trained on voices, and nothing may be: it is for
+  everybody, in any language, and what is measured on some people favours
+  them. Version 2 of the format was first made with tables trained on 28
+  English speakers of LibriSpeech, the mean envelope around the ends of the
+  runs, a transform of the bands, the sizes of the coefficients and the
+  probabilities of the contexts. That took about 25% fewer bytes than version
+  1 at 500 bits per second, in other languages as well, and was given up for
+  this. What there is instead are rules anybody can read, `rule()` and
+  `init_contexts()`, and `learn()`, by which the coder follows the voice at hand.
+  The few round numbers in them were chosen on four recordings of each of 17
+  languages and accents, all counting the same: Basque, Bengali, Burmese,
+  Catalan, English, Gujarati, Javanese, Kannada, Khmer, Mandarin, Nepali,
+  Nigerian English, Spanish, Tamil, Telugu, Xhosa and Yoruba, from openslr
+  31, 32, 33, 37, 41 to 43, 61, 65, 66, 69, 70, 76, 78 to 80 and 86. On eight
+  others of each, they did the same within 0.03 dB.
+- Measure a change of the codec on many languages, not only on the mean but
+  on each, and take it only if none falls behind. Against version 1, for the
+  envelope over loud frames, within 30 dB of the loudest, as close without the
+  postfilter, version 2 takes 12% fewer bytes in the mean of the languages at
+  250 bits per second, 13 at 500, 10 at 800, 13 at 1200, 11 at 2000 and 10 at
+  4000, in each of them 9 to 17% at 250 and 9 to 16% at 500, and on all of 204
+  recordings fewer at 500, the least 2%, and more on 5 at 250. At the same
+  bitrate, over 136 recordings, the envelope got from 7.28 to 6.80 dB RMS at
+  250, 5.15 to 4.80 at 500, 3.93 to 3.73 at 800 and 2.43 to 2.27 at 2000, the
+  pitch from 41 to 35 cents RMS at 250 and 24 to 23 at 500, and the mix stayed
+  about as close or got closer. These are adults, most of them reading:
+  children, old and ill voices, whispering and noise weren't measured.
+- Whether a coefficient becomes significant in a plane takes the context of
+  the plane against how large the coefficients at its place are, in half
+  planes, and of what is known of those before, after, above and below it and
+  at the coarser level. How large they are starts from `rule()`: three half
+  planes more for each coarser level over time, up to the sixth, and less for
+  the finer coefficients over the bands. `learn()` moves that for the level
+  and for the band after each such bit by its surprise, one less the
+  probability it had, and by half as much for those next to them. Without
+  learning, version 2 was 0.3 dB further than version 1 at 250 bits per
+  second. The contexts start from one curve, `odds`, for magnitudes that fall
+  off exponentially, each step of the neighbourhood counting as a half plane.
+- `mix_profile`, which the decoder of version 1 had measured on 40 voices of
+  LibriSpeech, now rises evenly over the bands, from a quarter of the mean of
+  the noise to 1.75 of it, and the mix is always coded against it.
+- The next bit coded is the one worth the most, by how much closer it brings
+  the voice on average for what it takes, from the probability of its context,
+  `worth()`, in turns of a quarter of a plane. Bits of any band, level, plane
+  or image so come in one order, which the decoder follows as it knows the
+  same contexts. Everything it decides by is an integer, so it comes out the same at
+  every rate, natively and in the module. Without start bits, the many zeros
+  of the top planes must cost next to nothing, which is why the coder has 32
+  bits of range and probabilities of 24 bits.
+- The notes on the codec below are from version 1. What they say about the
+  frames, the bands, the wavelet over time, its weights, the DCTs, the scale
+  of the envelope and the measures still holds, but not about the coder, the
+  start bits, the contexts, the voicing runs, the order of the bits, the
+  scale of the pitch, `mix_profile` or the numbers.
 - The coded voice is for store and forward only, never for streaming, and
   goes over a link that delivers it all or nothing, without errors. It is
   meant for heavy compression, where each bit counts: spend none on
@@ -541,43 +595,30 @@ so code must:
   the voice was usable, only at 250 and below, where it is mostly noise
   either way, so the head lost the weights again, and the scales stay at
   what was weight 2.
-- The format of the coded voice is frozen, until it changes for good. The
-  mix and then the pitch went into the bit planes of the envelope, and the
-  DCT took the place of the wavelet over the bands of the envelope and then
-  came over those of the mix, the start of each subband went into
-  the planes, the head took fixed widths, the contexts came to learn
-  faster at the start, the start bits got contexts of their own, the step left the head, and the end flags of the runs took the place of the number of frames. The examples of the format before the start bits
-  decode to something else rather than being refused: without the numbers
-  of planes, little of a stream can be wrong, while those of the head
-  before fixed widths are refused. It has no header, magic or
-  version, as the container it goes into knows it. In order: the voicing
-  runs, each with its end flag, the means of the pitch and of the mix when a
-  frame is voiced,
-  the mean of the envelope, the number of planes, the fields of fixed width
-  among them as above, and then the images of all
-  three, the pitch first and the envelope last, in the same bit planes, with
-  the bit of each subband that hasn't started yet before it in each plane. Don't change what
-  the encoder writes or how the decoder reads it: the contexts and how they
-  adapt, the Elias gamma codes, the widths of the fields of the head, the wavelet over time and its levels, the
-  DCTs over the bands of the envelope and of the mix and their groups, the
-  order of the
-  subbands and of the coefficients within them, their weights, the dead zone,
-  the scales of the pitch and of the mix, the step of the envelope, the 32 bands and 8 mix bands up to 8
-  kHz, and frames of 10 ms. The encoder may choose differently within it, as
-  a better analysis does, and the decoder may make more of it, such as the
-  bias of what it lacks or the synthesis. The decoder refuses what no encoder
-  writes: runs of more than 6001 frames, an empty unvoiced run but the first, a mean of the pitch outside 0 to 159 quarters of a semitone, 50 to
-  497.6 Hz, and keeps the pitch within 50 to 500 Hz, a mean of the mix
-  outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB,
-  or more than 28 planes, planes of which no subband
-  starts in the first, a mean of the envelope other than zero without
-  frames, as the encoder takes the mean of none as zero, and keeps the
-  envelope within
-  -300 to 100 dB, which the encoder clamps it to. Real voices stay within
-  about -230 to -10 dB, digital silence at the bottom, so this changed no
-  byte they coded to. As the format has its bands up to 8 kHz, the codec
-  needs at least 16000 Hz, and the native program refuses a bitrate at 8000
-  Hz.
+- The format of the coded voice is version 2, version 1 is tagged v1. It has no
+  header, magic or version, as the container it goes into knows it, and the
+  decoder can't tell a voice of version 1: it refused 98 of 136 of them at 500
+  bits per second and made noise of the others. In order: whether the first run is voiced, then for each frame of a run whether it is the last
+  and after each run whether the voice ends, the means of the pitch and of
+  the mix when a frame is voiced, the mean of the envelope, the number of
+  planes, and then the bits of the coefficients of all three images, those
+  worth the most first. Once released, don't change what the encoder writes
+  or how the decoder reads it: the contexts, what they start
+  from and how they adapt, `rule()` and `learn()`, the widths of the fields of the head, the wavelet over time and
+  its levels, the transforms and their groups, the turns and `worth()`, the
+  order of the subbands and of the coefficients within them, their weights,
+  the dead zone, the scales of the pitch and of the mix, `mix_profile`, the
+  step of the envelope, the 32 bands and 8 mix bands up to 8 kHz, and frames
+  of 10 ms. The encoder may choose differently within it, as a better analysis
+  does, and the decoder may make more of it, such as the bias of what it lacks
+  or the synthesis. The decoder refuses runs of more than 6001 frames, a mean
+  of the pitch outside 0 to 159 quarters of a semitone, a mean of the mix
+  outside 0 to 10 tenths, a mean of the envelope outside -300 to 100 dB, more
+  than 28 planes, and planes of which no coefficient can be in the first, and
+  keeps the pitch within 50 to 500 Hz and the envelope within -300 to 100 dB,
+  which the encoder clamps it to. The codec needs at least 16000 Hz, as the
+  format has its bands up to 8 kHz, and the native program refuses a bitrate
+  at 8000 Hz.
 - Before the mix, at 1200 bits per second, the spectra of the synthesis
   from the decoded voice were about 0.6 to 0.8 dB further from the original
   than those of the synthesis as analyzed, measured as for the envelope, at

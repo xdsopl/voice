@@ -1,5 +1,5 @@
 /*
-Lossy coding of the voice: voicing, pitch, the mix and the smooth envelope, whose wavelet coefficients are coded in bit planes
+Lossy coding of the voice: voicing, pitch, the mix and the smooth envelope, whose coefficients are coded bit by bit, those worth the most first
 
 Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 */
@@ -8,7 +8,7 @@ Copyright 2026 Ahmet Inan <xdsopl@gmail.com>
 
 #include "voice.hh"
 #include "cdf97.hh"
-#include "bits.hh"
+#include "arith.hh"
 #include "exp.hh"
 #include "unit_circle.hh"
 
@@ -25,13 +25,12 @@ struct Codec
 	static const int coefs_max = frames_max * (1 + mix_width + bands);
 	// the wavelet halves the frames while there are at least twice this many of them
 	static const int length_min = 4;
-	static_assert(bands == 32, "the format has the DCT of 32 bands in groups of 2, 2, 4, 8 and 16");
+	static_assert(bands == 32, "the format has the transform of 32 bands in groups of 2, 2, 4, 8 and 16");
 	// the pitch in quarters of a semitone above f0_min, up to f0_max, where the tracker stops, its mean as a whole
 	// number of them, at most pitch_max
 	static const int pitch_steps = 48, pitch_max = 159;
-	// and the rest in this many per quarter: a 32nd of a semitone, about 3 cents, counts as a dB of the envelope, so
-	// the pitch is coded on its scale, with its steps, from about 40 cents RMS at 600 bits per second to 10 at 2000
-	static constexpr value pitch_scale = 8;
+	// and the rest in this many per quarter, so the pitch is coded on the scale of the envelope in dB, with its steps
+	static constexpr value pitch_scale = 11.2;
 	static_assert(voice_type::f0_min == 50 && voice_type::f0_max == 500, "the format has the pitch from 50 to 500 Hz");
 	// the format has the bands and the mix up to 8 kHz, and so only the rates with all of them
 	static_assert(voice_type::band_max == 8000, "the format needs a rate of at least 16000 Hz");
@@ -39,29 +38,37 @@ struct Codec
 	static constexpr value envelope_min = -300, envelope_max = 100;
 	// the step of the envelope in dB: a coarser one only takes fewer planes, as they are cut anyway
 	static constexpr value step = 0.25;
-	// at most this many bit planes, as the magnitudes have the bits below ref_mask
+	// at most this many bit planes
 	static const int planes_max = 28;
 	// the postfilter of the decoder expands the envelope around its mean over this many bands to either side
 	static const int postfilter_half = 2;
 	// the mix in tenths of the power, as a change of a tenth at a share of a half changes the harmonics and the noise
 	// by about a dB, so it is coded on the scale of the envelope in dB, with the same steps, and its mean as a whole number
 	static constexpr value mix_scale = 10;
-	// the share of the noise in each mix band above the lowest against their mean, in the voiced frames of 40 voices of
-	// LibriSpeech, within 0.05 to 0.09 of it on most of them and 0.2 in the top band, which the decoder gives the mean
-	// of the mix when it got none of its coefficients
-	static constexpr value mix_profile[mix_width] = { 0.334, 0.610, 0.814, 0.976, 1.164, 1.399, 1.703 };
+	// the share of the noise in each mix band above the lowest against their mean, rising evenly, as a voice is harmonic
+	// at the bottom and noisy at the top: the mix is coded against that
+	static constexpr value mix_profile[mix_width] = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75 };
+	// and its steps are finer than those of the envelope by this much
+	static constexpr value mix_weight = 1.35;
 	static const int bytes_max = 1 << 20;
 	uint8_t data[bytes_max];
 	value temp[coefs_max], line[frames_max];
-	// the coefficients in the order they are coded, their position in the envelope and their weight
-	int coef[coefs_max], order[coefs_max];
+	// the magnitudes of the coefficients and sgn_mask for the negative ones, where they are in temp, how many of their
+	// lowest bits aren't coded yet, and their weight
+	int coef[coefs_max];
+	uint8_t lacks[coefs_max];
 	value weight[coefs_max];
-	// where each subband starts in that order, how many bands it has and its first context
+	// the order they are coded in, as where they are in temp
+	int order[coefs_max];
+	// where each subband starts in that order, and its image
 	static const int subbands_max = 128;
-	int start[subbands_max + 1], width[subbands_max], sub_base[subbands_max];
-	int subbands, sub_planes[subbands_max];
-	// where each image starts in temp, its frames and its bands
-	int images, image_start[3], image_frames[3], image_width[3];
+	int start[subbands_max + 1], sub_image[subbands_max], subbands;
+	// where each image starts in temp, its frames, its bands and what it is of
+	enum { of_pitch, of_mix, of_envelope };
+	int images, image_start[3], image_frames[3], image_width[3], image_kind[3];
+	// at which level over time each frame of an image became highpass, zero for the lowpass, and the frame of the next
+	// coarser level it falls into, or -1
+	int level[3][frames_max], parent[3][frames_max];
 	// an impulse through the inverse wavelet, and the norm of what comes out at each level, the lowpass first
 	value impulse[frames_max], response[frames_max], norms[32];
 	// the orthonormal DCT-II over the bands of the envelope and over those of the mix, coefficient k of band i of n
@@ -93,9 +100,9 @@ struct Codec
 		}
 		return count;
 	}
-	// the groups of the DCT over the bands of the envelope, the coarsest 2 coefficients at zero, then from the finest
+	// the groups of the transform over the bands of the envelope, the coarsest 2 coefficients at zero, then from the finest
 	// half at one, a quarter at two and so on, as the levels of the wavelet are, returns the number of groups after
-	// the first, none for the mix, whose DCT stays in one group, and the pitch, which has a single band
+	// the first, none for the mix, whose transform stays in one group, and the pitch, which has a single band
 	static int groups(int *group, int W)
 	{
 		for (int i = 0; i < W; ++i)
@@ -143,24 +150,40 @@ struct Codec
 			norm[l] = norm_at(n, (lo + hi) / 2);
 		}
 	}
-	// the subbands of an image of frames by W at temp + offset after those arranged before, coded in the contexts from
-	// base on, from coarse to fine, each in the order of its frames: first the lowpass in time with the coarsest group
-	// of the DCT over the bands, then by the sum of how far each is from it
-	void arrange(int frames, int W, int offset, int base)
+	// the subbands of an image of frames by W at temp + offset after those arranged before, from coarse to fine, each
+	// in the order of its frames: first the lowpass in time with the coarsest group of the transform over the bands,
+	// then by the sum of how far each is from it
+	void arrange(int frames, int W, int offset, int kind)
 	{
 		if (!images)
 			subbands = start[0] = 0;
-		image_start[images] = offset;
-		image_frames[images] = frames;
-		image_width[images] = W;
-		++images;
+		int g = images++;
+		image_start[g] = offset;
+		image_frames[g] = frames;
+		image_width[g] = W;
+		image_kind[g] = kind;
 		int pos = start[subbands];
-		// the levels over time where the coefficients of this image will go
-		int *time = coef + pos, freq[bands];
-		int tl = levels(time, frames), fl = groups(freq, W);
+		int *time = level[g], group[bands];
+		int tl = levels(time, frames), fl = groups(group, W);
+		for (int t = 0; t < frames; ++t)
+			parent[g][t] = -1;
+		for (int n = frames, l = 1; l < tl; ++l) {
+			int half = (n + 1) / 2, quarter = (half + 1) / 2;
+			for (int t = half; t < n; ++t)
+				parent[g][t] = std::min(quarter + (t - half) / 2, half - 1);
+			n = half;
+		}
 		// so a step of each subband is as large after the inverse wavelet as any other: the bit planes of all of them
-		// weigh the same, which the wavelet doesn't keep by itself, at about 0.8 to 1.3, and the DCT does
+		// weigh the same, which the wavelet doesn't keep by itself, at about 0.8 to 1.3, and the transform does
 		level_norms(norms, time, frames, tl);
+		for (int t = 0; t < frames; ++t) {
+			// the finest changes over time are heard the least
+			value w = time[t] == 1 ? 2 : time[t] == 2 ? value(1.41421356237309504880) : 1;
+			if (kind == of_mix)
+				w /= mix_weight;
+			for (int b = 0; b < W; ++b)
+				weight[offset + t * W + b] = w / norms[time[t]];
+		}
 		auto far = [](int level, int count) { return level ? count + 1 - level : 0; };
 		for (int sum = 0; sum <= tl + fl; ++sum) {
 			for (int ft = 0; ft <= tl && ft <= sum; ++ft) {
@@ -168,30 +191,20 @@ struct Codec
 				if (ff > fl)
 					continue;
 				start[subbands] = pos;
-				width[subbands] = 0;
-				sub_base[subbands] = base;
-				for (int b = 0; b < W; ++b)
-					width[subbands] += far(freq[b], fl) == ff;
-				++subbands;
+				sub_image[subbands++] = g;
 				for (int t = 0; t < frames; ++t) {
 					if (far(time[t], tl) != ft)
 						continue;
-					for (int b = 0; b < W; ++b) {
-						if (far(freq[b], fl) != ff)
-							continue;
-						order[pos] = offset + t * W + b;
-						// the finest changes over time are heard the least
-						weight[pos] = ft == tl && tl ? 2 : ft == tl - 1 && tl > 1 ? value(1.41421356237309504880) : 1;
-						weight[pos] /= norms[time[t]];
-						++pos;
-					}
+					for (int b = 0; b < W; ++b)
+						if (far(group[b], fl) == ff)
+							order[pos++] = offset + t * W + b;
 				}
 			}
 		}
 		start[subbands] = pos;
 	}
-	// the DCT of the n bands of a frame of the envelope or of the mix, or back
-	void dct(value *row, int n, bool back)
+	// the transform of the n bands of a frame of the envelope or of the mix, or back
+	void rotate(value *row, int n, bool back)
 	{
 		const value *m = n == bands ? basis : mix_basis;
 		value out[bands];
@@ -204,7 +217,7 @@ struct Codec
 		for (int k = 0; k < n; ++k)
 			row[k] = out[k];
 	}
-	// the wavelet over the frames of each of the W bands, then the DCT over the bands of each frame of the envelope
+	// the wavelet over the frames of each of the W bands, then the transform over the bands of each frame of the envelope
 	// and of the mix
 	void forward(value *img, int frames, int W)
 	{
@@ -217,13 +230,13 @@ struct Codec
 		}
 		if (W == bands || W == mix_width)
 			for (int t = 0; t < frames; ++t)
-				dct(img + t * W, W, false);
+				rotate(img + t * W, W, false);
 	}
 	void inverse(value *img, int frames, int W)
 	{
 		if (W == bands || W == mix_width)
 			for (int t = 0; t < frames; ++t)
-				dct(img + t * W, W, true);
+				rotate(img + t * W, W, true);
 		int sizes[32], count;
 		for (int b = 0; b < W; ++b) {
 			count = 0;
@@ -236,36 +249,71 @@ struct Codec
 			}
 		}
 	}
-	static const int sgn_mask = 1 << 30, sig_mask = 1 << 29, ref_mask = 1 << 28, mag_mask = ref_mask - 1;
-	// the contexts of the arithmetic coder
-	enum {
-		// whether a coefficient becomes significant, by how many of its neighbours before it already are
-		sig_ctx = 0,
-		// its sign, by the sign of a significant neighbour before it, if any
-		sign_ctx = sig_ctx + 3,
-		// the bits after it became significant
-		ref_ctx = sign_ctx + 5,
-		// those of the envelope from zero on, those of the mix from mix_ctx on and those of the pitch from pitch_ctx on
-		image_contexts = ref_ctx + 1,
-		mix_ctx = image_contexts,
-		pitch_ctx = mix_ctx + image_contexts,
-		unvoiced_ctx = pitch_ctx + image_contexts,
-		voiced_ctx = unvoiced_ctx + ACBase::number_contexts,
-		// whether a subband that hasn't started yet starts in this plane, for each image, by whether the subband
-		// before it in the image has started, the first of each image as if it had
-		start_ctx = voiced_ctx + ACBase::number_contexts,
-		// whether the voicing ends after a run
-		end_ctx = start_ctx + 6,
-		contexts = end_ctx + 1
-	};
-	typedef ACWriter<contexts> ac_writer;
-	typedef ACReader<contexts> ac_reader;
-	// the context of whether subband s starts, given whether the one before it has
-	int start_context(int s, bool before)
+	static const int sgn_mask = 1 << 30, mag_mask = (1 << planes_max) - 1;
+	// the contexts of the arithmetic coder: nothing here is measured on voices, which a coder for all of them shouldn't
+	// favour some of. It starts from simple rules, the same for everybody, and learns the voice it codes on the way
+	ACContext sig_ctx[720], sign_ctx[24], ref_ctx[12], run_ctx[64], end_ctx[4], first_ctx;
+	// how much larger the coefficients of each image are than the rules have it, at each level over time and in each band,
+	// in half planes of bits, with grown_bits after the binary point
+	static constexpr int grown_bits = 21, grown_max = 40 << grown_bits;
+	int level_grown[3][8], band_grown[3][bands];
+	void init_contexts()
 	{
-		int image = sub_base[s] == pitch_ctx ? 0 : sub_base[s] == mix_ctx ? 1 : 2;
-		bool first = !s || sub_base[s - 1] != sub_base[s];
-		return start_ctx + 2 * image + (first || before);
+		// the probability in 1/65536 that a coefficient stays insignificant, 1 - 1 / (1 + exp(2^(e / 2))) for e from -12
+		// on: that of the next bit of magnitudes that fall off exponentially, by the plane against their size in half planes
+		static const uint16_t odds[28] = {
+			33024, 33130, 33280, 33492, 33792, 34215, 34813,
+			35657, 36843, 38501, 40793, 43893, 47911, 52719,
+			57724, 61879, 64357, 65308, 65514, 65535, 65535,
+			65535, 65535, 65535, 65535, 65535, 65535, 65535,
+		};
+		// and what is known of the neighbours makes that size as many half planes larger
+		for (int i = 0; i < 720; ++i)
+			sig_ctx[i].init(odds[i % 120 / 5 - i % 5 + 4]);
+		// signs are even, and the next bit of a magnitude is a little more often zero
+		for (int i = 0; i < 24; ++i)
+			sign_ctx[i].init(32768);
+		for (int i = 0; i < 12; ++i)
+			ref_ctx[i].init(36045);
+		// the longer a run, the longer it goes on: it ends after n frames with a probability of 1 / (n + 8)
+		for (int i = 0; i < 64; ++i) {
+			int n = i % 32, length = n < 16 ? n : n < 20 ? 4 * n - 48 : n < 24 ? 8 * n - 128 : 32 * n - 704;
+			run_ctx[i].init(65536 - 65536 / (length + 8));
+		}
+		for (int i = 0; i < 4; ++i)
+			end_ctx[i].init(60948);
+		first_ctx.init(32768);
+		for (int g = 0; g < 3; ++g) {
+			for (int l = 0; l < 8; ++l)
+				level_grown[g][l] = 0;
+			for (int b = 0; b < bands; ++b)
+				band_grown[g][b] = 0;
+		}
+	}
+	// what the coefficients of an image are taken to be large at first, in half planes: three more for each coarser level
+	// over time up to the sixth, and in the transforms less the finer they are over the bands, by the square of 1 + band
+	static int rule(int kind, int level, int band)
+	{
+		int fall = 0;
+		// the logarithm of (1 + band)^2, rounded, by the square root of two in 1/128
+		for (int square = (1 + band) * (1 + band) * 181 / 128; square > 1; square /= 2)
+			++fall;
+		return (kind == of_pitch ? 10 : kind == of_mix ? -2 : 8) + 3 * std::min(level, 5) - fall;
+	}
+	static void grow(int *grown, int amount)
+	{
+		*grown = std::min(std::max(*grown + amount, -grown_max), grown_max);
+	}
+	// the context of whether a run of voiced or unvoiced frames ends after length frames, finer for the short ones
+	ACContext *run_context(bool voiced, int length)
+	{
+		int i = length < 16 ? length : length < 32 ? 12 + length / 4 : length < 64 ? 16 + length / 8 : std::min(22 + length / 32, 31);
+		return run_ctx + 32 * voiced + i;
+	}
+	// and whether the voice ends after that run
+	ACContext *end_context(bool voiced, int length)
+	{
+		return end_ctx + voiced + 2 * (length >= 30);
 	}
 	// the bits a number from 0 to max takes, as the fields of the head whose limits the format knows take that many,
 	// each as likely, where an Elias gamma code took 10 to 30 bits more of the head
@@ -273,7 +321,7 @@ struct Codec
 	{
 		return max ? 1 + bits_for(max >> 1) : 0;
 	}
-	static int put_fixed(ac_writer *ac, int val, int max)
+	static int put_fixed(ACWriter *ac, int val, int max)
 	{
 		for (int i = bits_for(max) - 1; i >= 0; --i)
 			if (ac->put_raw((val >> i) & 1))
@@ -281,7 +329,7 @@ struct Codec
 		return 0;
 	}
 	// the number, or -1 when the data ends or it is above max
-	static int get_fixed(ac_reader *ac, int max)
+	static int get_fixed(ACReader *ac, int max)
 	{
 		int val = 0;
 		for (int i = bits_for(max) - 1; i >= 0; --i) {
@@ -292,79 +340,119 @@ struct Codec
 		}
 		return val > max ? -1 : val;
 	}
-	static int significance(const int *val, int i, int w)
+	// what is known of the coefficient at i: zero when it is insignificant so far, one when it only just became
+	// significant, in plane or below, and two when it is larger
+	int known(int i, int plane) const
 	{
-		int known = sig_mask | ref_mask;
-		int a = i % w && (val[i - 1] & known);
-		int b = i >= w && (val[i - w] & known);
-		return sig_ctx + a + b;
+		int mag = (coef[i] & mag_mask) >> lacks[i];
+		return !mag ? 0 : mag > 1 || lacks[i] > plane ? 2 : 1;
 	}
-	static int sign(const int *val, int i, int w)
+	// zero when insignificant so far, else one when positive and two when negative
+	int known_sign(int i) const
 	{
-		int known = sig_mask | ref_mask;
-		if (i % w && (val[i - 1] & known))
-			return sign_ctx + 1 + !!(val[i - 1] & sgn_mask);
-		if (i >= w && (val[i - w] & known))
-			return sign_ctx + 3 + !!(val[i - w] & sgn_mask);
-		return sign_ctx;
+		return !((coef[i] & mag_mask) >> lacks[i]) ? 0 : coef[i] & sgn_mask ? 2 : 1;
 	}
-	// one bit plane of a subband with w bands per frame: first whether each coefficient not yet significant becomes
-	// so, with its sign when it does, then the next bit of those that were significant before this plane
-	static int encode_plane(ac_writer *ac, int *val, int num, int w, int plane, int base)
+	// what codes a coefficient: its image, its place there, the frames next to it at the same level, if any, and its
+	// contexts for whether it becomes significant and for its sign
+	struct Place
 	{
-		int bit_mask = 1 << plane;
-		for (int i = 0; i < num; ++i) {
-			if (!(val[i] & ref_mask)) {
-				int bit = val[i] & bit_mask;
-				if (ac->put(bit, base + significance(val, i, w)))
-					return -1;
-				if (bit) {
-					if (ac->put(val[i] & sgn_mask, base + sign(val, i, w)))
-						return -1;
-					val[i] |= sig_mask;
-				}
-			}
-		}
-		for (int i = 0; i < num; ++i) {
-			if (val[i] & ref_mask) {
-				if (ac->put(val[i] & bit_mask, base + ref_ctx))
-					return -1;
-			} else if (val[i] & sig_mask) {
-				val[i] ^= sig_mask | ref_mask;
-			}
-		}
-		return 0;
-	}
-	// when the data ends within the plane, cut gets the first coefficient whose bit of the refinement pass is missing
-	static int decode_plane(ac_reader *ac, int *val, int num, int w, int plane, int base, int *cut)
+		int at, width, kind, level, band, before, after, up, size, sig, sign;
+	};
+	Place place(int g, int at) const
 	{
-		*cut = 0;
-		for (int i = 0; i < num; ++i) {
-			if (!(val[i] & ref_mask)) {
-				int bit = ac->get(base + significance(val, i, w));
-				if (bit < 0)
-					return bit;
-				if (bit) {
-					int sgn = ac->get(base + sign(val, i, w));
-					if (sgn < 0)
-						return sgn;
-					val[i] |= (1 << plane) | (sgn ? sgn_mask : 0) | sig_mask;
-				}
-			}
-		}
-		for (int i = 0; i < num; ++i) {
-			if (val[i] & ref_mask) {
-				int bit = ac->get(base + ref_ctx);
-				*cut = i;
-				if (bit < 0)
-					return bit;
-				val[i] |= bit << plane;
-			} else if (val[i] & sig_mask) {
-				val[i] ^= sig_mask | ref_mask;
-			}
-		}
-		return 0;
+		Place p;
+		int i = at - image_start[g], kind = image_kind[g], W = image_width[g], t = i / W, l = level[g][t];
+		p.at = at;
+		p.width = W;
+		p.band = i % W;
+		p.before = t && level[g][t - 1] == l ? at - W : -1;
+		p.after = t + 1 < image_frames[g] && level[g][t + 1] == l ? at + W : -1;
+		p.up = parent[g][t] < 0 ? -1 : image_start[g] + parent[g][t] * W + p.band;
+		p.kind = kind;
+		p.level = l ? std::min(l, 7) - 1 : 7;
+		p.size = rule(kind, p.level, p.band);
+		p.sig = 120 * (2 * kind + !l);
+		p.sign = 4 * (2 * kind + !l);
+		return p;
 	}
+	// the context of whether a coefficient becomes significant in plane: how much that is against how large those at its
+	// place are, as far as the voice has shown it, and what is known of those next to it in time and frequency and of the one above it at the coarser level
+	ACContext *significance(const Place &p, int plane)
+	{
+		int sum = 0;
+		if (p.before >= 0)
+			sum += 2 * known(p.before, plane);
+		if (p.after >= 0)
+			sum += 2 * known(p.after, plane);
+		if (p.band)
+			sum += known(p.at - 1, plane);
+		if (p.band + 1 < p.width)
+			sum += known(p.at + 1, plane);
+		if (p.up >= 0)
+			sum += known(p.up, plane);
+		int around = !sum ? 0 : sum < 2 ? 1 : sum < 4 ? 2 : sum < 6 ? 3 : 4;
+		int grown = level_grown[p.kind][p.level] + band_grown[p.kind][p.band];
+		int far = ((2 * plane - p.size + 8) * (1 << grown_bits) - grown + (1 << (grown_bits - 1))) >> grown_bits;
+		return sig_ctx + p.sig + 5 * std::min(std::max(far, 0), 23) + around;
+	}
+	// the probability in 1/65536 that a bit is one
+	static int chance(const ACContext *ctx)
+	{
+		return 65536 - (ctx->prob() >> (ACContext::bits - 16));
+	}
+	// after each bit that tells whether a coefficient became significant, the coefficients of its level and band, and by
+	// half as much of those next to them, are taken to be as much larger or smaller as the bit was a surprise
+	void learn(const Place &p, int bit, int chance)
+	{
+		int surprise = (bit ? 65536 : 0) - chance;
+		int *levels = level_grown[p.kind], *across = band_grown[p.kind];
+		grow(levels + p.level, 12 * surprise);
+		if (p.level)
+			grow(levels + p.level - 1, 6 * surprise);
+		if (p.level < 7)
+			grow(levels + p.level + 1, 6 * surprise);
+		grow(across + p.band, 2 * surprise);
+		if (p.band)
+			grow(across + p.band - 1, surprise);
+		if (p.band + 1 < p.width)
+			grow(across + p.band + 1, surprise);
+	}
+	// the context of whether the sign differs from that of the one before, or after when there is none before, and
+	// whether that is negative, or none when neither is known
+	ACContext *sign(const Place &p, int *negative)
+	{
+		int a = p.before >= 0 ? known_sign(p.before) : 0, b = p.after >= 0 ? known_sign(p.after) : 0;
+		*negative = (a ? a : b) == 2;
+		return !a && !b ? nullptr : sign_ctx + p.sign + (a && b ? (a == b ? 2 : 3) : a ? 0 : 1);
+	}
+	ACContext *refinement(int g, int mag)
+	{
+		return ref_ctx + 4 * image_kind[g] + std::min(mag, 4) - 1;
+	}
+	// what a bit is worth is how much closer it brings the voice, on average, for each bit it takes: in plane, for one
+	// that tells whether a coefficient becomes significant, with the probability p that it does and so also needs its
+	// sign, about 4^plane * 2 * p / (H(p) + p), and for one that refines a coefficient about 4^plane / 5.
+	// All coefficients get their next bits as long as those are worth more than a threshold, which falls by a quarter
+	// of a plane each time, turn in these steps. So the reader knows as well as the writer which bit comes next.
+	static const int turns = 4;
+	// whether the next bit of a coefficient that is still insignificant is due at turn, by the least p in 1/65536 at
+	// each distance of its plane
+	static bool worth(int turn, int plane, int chance)
+	{
+		static const int least[10] = { 1, 1, 6, 140, 1378, 6698, 18957, 35644, 50654, 60640 };
+		int far = turn - turns * plane + 8;
+		return far < 0 || (far < 10 && chance >= least[far]);
+	}
+	static bool worth_refining(int turn, int plane)
+	{
+		return turn - turns * plane <= -5;
+	}
+	// before the first turn, none of the bits below planes is due, and after the last all are coded
+	static int first_turn(int planes)
+	{
+		return turns * planes - 3;
+	}
+	static const int last_turn = -9;
 	// the pitch in Hz in quarters of a semitone above f0_min and back, within those of f0_min and f0_max
 	static value pitch_quarters(value f0)
 	{
@@ -373,98 +461,144 @@ struct Codec
 	}
 	static value pitch_hertz(value q)
 	{
+		// 160 is a little above f0_max, and a broken voice could have any
+		q = std::min(std::max(q, value(0)), value(160));
 		value f0 = voice_type::f0_min * DSP::exp10(value(0.30102999566398119521) * q / pitch_steps);
 		return std::min(std::max(f0, value(voice_type::f0_min)), value(voice_type::f0_max));
 	}
-	// the wavelet coefficients of the images arranged, in steps of step: a dead zone of a step around zero, the
-	// magnitude of the others in steps truncated, in bit planes from the most significant down, each through all
-	// subbands of both images from coarse to fine, so where the bits end decides for the mix and the envelope alike,
-	// returns false when out of bits
-	bool encode_images(ac_writer *ac)
+	// the coefficients of the images arranged, in steps of step: a dead zone of a step around zero, the magnitude of the
+	// others in steps truncated, bit by bit from the most significant down, those worth the most first, whatever they
+	// belong to, so where the data ends decides for the pitch, the mix and the envelope alike, returns false when full
+	bool encode_images(ACWriter *ac)
 	{
+		int max = 0;
 		for (int g = 0; g < images; ++g)
 			forward(temp + image_start[g], image_frames[g], image_width[g]);
-		int planes = 0;
-		for (int s = 0; s < subbands; ++s) {
-			int max = 0;
-			for (int i = start[s]; i < start[s + 1]; ++i) {
-				value v = temp[order[i]] / (step * weight[i]);
-				int mag = std::min(int(std::abs(v)), mag_mask);
-				max = std::max(max, mag);
-				coef[i] = mag | (v < 0 ? sgn_mask : 0);
-			}
-			sub_planes[s] = 0;
-			while (max >> sub_planes[s])
-				++sub_planes[s];
-			planes = std::max(planes, sub_planes[s]);
+		for (int i = 0; i < start[subbands]; ++i) {
+			value v = temp[i] / (step * weight[i]);
+			int mag = std::min(int(std::abs(v)), mag_mask);
+			max = std::max(max, mag);
+			coef[i] = mag | (v < 0 ? sgn_mask : 0);
 		}
-		// the planes of all, then in each plane, for each subband that hasn't started yet, whether it starts there:
-		// the planes above its largest coefficient it skips, and those below the cut cost nothing
+		int planes = 0;
+		while (max >> planes)
+			++planes;
+		for (int i = 0; i < start[subbands]; ++i)
+			lacks[i] = planes;
 		put_fixed(ac, planes, planes_max);
-		for (int plane = planes - 1; plane >= 0; --plane) {
+		for (int turn = first_turn(planes); turn >= last_turn; --turn) {
 			for (int s = 0; s < subbands; ++s) {
-				if (plane + 1 >= sub_planes[s] && ac->put(plane + 1 == sub_planes[s], start_context(s, s && plane < sub_planes[s - 1])))
-					return false;
-				if (plane < sub_planes[s] && encode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, sub_base[s]))
-					return false;
+				for (int n = start[s]; n < start[s + 1]; ++n) {
+					int i = order[n], mag = coef[i] & mag_mask;
+					if (!lacks[i] || turn - turns * (lacks[i] - 1) > 1)
+						continue;
+					Place p = place(sub_image[s], i);
+					while (lacks[i]) {
+						int plane = lacks[i] - 1, bit = (mag >> plane) & 1;
+						if (mag >> lacks[i]) {
+							if (!worth_refining(turn, plane))
+								break;
+							if (ac->put(bit, refinement(sub_image[s], mag >> lacks[i])))
+								return false;
+						} else {
+							ACContext *ctx = significance(p, plane);
+							int odds = chance(ctx);
+							if (!worth(turn, plane, odds))
+								break;
+							if (ac->put(bit, ctx))
+								return false;
+							learn(p, bit, odds);
+							if (bit) {
+								int like, neg = !!(coef[i] & sgn_mask);
+								ctx = sign(p, &like);
+								if (ctx ? ac->put(neg ^ like, ctx) : ac->put_raw(neg))
+									return false;
+							}
+						}
+						--lacks[i];
+					}
+				}
 			}
 		}
 		return true;
 	}
 	// the images of encode_images() back into temp, as much of them as there is, returns false when the head is incomplete
-	bool decode_images(ac_reader *ac)
+	bool decode_images(ACReader *ac)
 	{
 		int planes = get_fixed(ac, planes_max);
 		if (planes < 0)
 			return false;
-		for (int i = 0; i < start[subbands]; ++i)
+		for (int i = 0; i < start[subbands]; ++i) {
 			coef[i] = 0;
-		// how many planes each subband lacks, when the data ends early, and where within the subband it ended:
-		// in the plane of the cut, those significant before it and from cut on lack one plane more
-		// a subband that hasn't started has no planes yet, and none if the data ends before it does
-		int missing[subbands_max], cut_band = -1, cut = 0;
-		for (int s = 0; s < subbands; ++s)
-			missing[s] = sub_planes[s] = 0;
-		for (int plane = planes - 1, done = 0; plane >= 0 && !done; --plane) {
-			for (int s = 0; s < subbands; ++s) {
-				if (!sub_planes[s]) {
-					int starts = ac->get(start_context(s, s && sub_planes[s - 1]));
-					if (starts < 0) {
-						done = 1;
-						break;
-					}
-					if (!starts)
-						continue;
-					sub_planes[s] = plane + 1;
-				}
-				missing[s] = plane;
-				if (decode_plane(ac, coef + start[s], start[s + 1] - start[s], width[s], plane, sub_base[s], &cut)) {
-					cut_band = s;
-					done = 1;
-					break;
-				}
-			}
+			lacks[i] = planes;
 		}
-		// there are as many planes as the largest coefficient has, so a subband starts in the first: what no encoder
-		// writes, such as the start of a WAV file, mostly fails that, as does data that ends before it
-		int top = 0;
-		for (int s = 0; s < subbands; ++s)
-			top = std::max(top, sub_planes[s]);
-		if (top != planes)
+		decode_bits(ac, planes);
+		// there are as many planes as the largest coefficient has, so data in which none can be that large is what no
+		// encoder writes
+		bool top = !planes;
+		for (int i = 0; i < start[subbands] && !top; ++i)
+			top = lacks[i] == planes || (coef[i] & mag_mask) >> (planes - 1);
+		if (!top)
 			return false;
-		for (int s = 0; s < subbands; ++s) {
-			// the middle of what is left unknown, a little less, as the coefficients are more likely smaller
-			value bias = value(0.375) * (1 << missing[s]);
-			for (int i = start[s]; i < start[s + 1]; ++i) {
-				int mag = coef[i] & mag_mask;
-				bool lacks = s == cut_band && (coef[i] & ref_mask) && i - start[s] >= cut;
-				value v = mag ? (mag + (lacks ? 2 * bias : bias)) * step * weight[i] : 0;
-				temp[order[i]] = coef[i] & sgn_mask ? -v : v;
-			}
+		for (int i = 0; i < start[subbands]; ++i) {
+			// a little less than the middle of what is left unknown, as the coefficients are more likely smaller, the
+			// more so the less is known
+			int mag = (coef[i] & mag_mask) >> lacks[i];
+			value bias = mag == 1 ? 0.4 : mag < 4 ? 0.45 : 0.48;
+			value v = mag ? (mag + bias) * (1 << lacks[i]) * step * weight[i] : 0;
+			temp[i] = coef[i] & sgn_mask ? -v : v;
 		}
 		for (int g = 0; g < images; ++g)
 			inverse(temp + image_start[g], image_frames[g], image_width[g]);
 		return true;
+	}
+	void decode_bits(ACReader *ac, int planes)
+	{
+		for (int turn = first_turn(planes); turn >= last_turn; --turn) {
+			for (int s = 0; s < subbands; ++s) {
+				for (int n = start[s]; n < start[s + 1]; ++n) {
+					int i = order[n];
+					if (!lacks[i] || turn - turns * (lacks[i] - 1) > 1)
+						continue;
+					Place p = place(sub_image[s], i);
+					while (lacks[i]) {
+						int plane = lacks[i] - 1, mag = (coef[i] & mag_mask) >> lacks[i], bit;
+						if (mag) {
+							if (!worth_refining(turn, plane))
+								break;
+							bit = ac->get(refinement(sub_image[s], mag));
+							if (bit < 0)
+								return;
+						} else {
+							ACContext *ctx = significance(p, plane);
+							int odds = chance(ctx);
+							if (!worth(turn, plane, odds))
+								break;
+							bit = ac->get(ctx);
+							if (bit < 0)
+								return;
+							learn(p, bit, odds);
+							if (bit) {
+								int like, neg;
+								ctx = sign(p, &like);
+								neg = ctx ? ac->get(ctx) : ac->get_raw();
+								if (neg < 0)
+									return;
+								if (ctx ? neg ^ like : neg)
+									coef[i] |= sgn_mask;
+							}
+						}
+						coef[i] |= bit << plane;
+						--lacks[i];
+					}
+				}
+			}
+		}
+	}
+	// the mix in tenths of the power of band b above the lowest at the mean level over them
+	static value mix_shape(int level, int b)
+	{
+		return mix_scale - (mix_scale - level) * mix_profile[b];
 	}
 	// code the voice into at most capacity bytes,
 	// returns the number of bytes, from data()
@@ -472,28 +606,22 @@ struct Codec
 	{
 		int frames = voice.frames, coefs = frames * bands;
 		capacity = std::min(std::max(capacity, 1), bytes_max);
-		BitWriter bits(data, capacity);
-		ac_writer ac(&bits);
-		// the voicing as alternating runs, starting with an unvoiced one, each followed by whether it is the last, so
-		// the runs give the number of frames of 10 ms, which mean the same at every rate, so the voice decodes at any of them
+		ACWriter ac(data, capacity);
+		init_contexts();
+		if (!frames)
+			return 0;
+		// the voicing as alternating runs, whether the first is voiced, then for each frame of a run whether it is the
+		// last, and after each run whether it was the last, so the runs give the number of frames of 10 ms, which mean
+		// the same at every rate, so the voice decodes at any of them
 		int voiced = 0;
-		for (int t = 0;;) {
-			int u = t;
-			while (u < frames && voice.pitch[u] <= 0)
-				++u;
-			ac.put_number(u - t, unvoiced_ctx);
-			ac.put(u == frames, end_ctx);
-			if (u == frames)
-				break;
-			int v = u;
-			while (v < frames && voice.pitch[v] > 0)
-				++v;
-			ac.put_number(v - u - 1, voiced_ctx);
-			ac.put(v == frames, end_ctx);
-			voiced += v - u;
-			if (v == frames)
-				break;
-			t = v;
+		ac.put(voice.pitch[0] > 0, &first_ctx);
+		for (int t = 0, end; t < frames; t = end) {
+			bool state = voice.pitch[t] > 0;
+			for (end = t; end < frames && (voice.pitch[end] > 0) == state; ++end);
+			for (int i = 1; i <= end - t; ++i)
+				ac.put(i == end - t, run_context(state, i));
+			ac.put(end == frames, end_context(state, end - t));
+			voiced += state ? end - t : 0;
 		}
 		// the pitch of all frames and the mix of the voiced frames, one after the other, as images of their own minus
 		// their means: the pitch in quarters of a semitone on the scale of pitch_scale, the mix on that of mix_scale
@@ -531,59 +659,48 @@ struct Codec
 			for (int i = 0; i < frames; ++i)
 				pit[i] = pitch_scale * (pit[i] - pitch_level);
 			for (int i = 0; i < mixes; ++i)
-				mix[i] -= mix_level;
-			arrange(frames, 1, 0, pitch_ctx);
-			arrange(voiced, mix_width, frames, mix_ctx);
+				mix[i] -= mix_shape(mix_level, i % mix_width);
+			arrange(frames, 1, 0, of_pitch);
+			arrange(voiced, mix_width, frames, of_mix);
 		}
 		// then the envelope, minus its mean
 		value *env = mix + mixes, mean = 0;
 		for (int i = 0; i < coefs; ++i)
 			mean += env[i] = std::min(std::max(voice.envelope[i], envelope_min), envelope_max);
-		int level = int(std::nearbyint(mean / std::max(coefs, 1)));
+		int level = std::min(std::max(int(std::nearbyint(mean / coefs)), int(envelope_min)), int(envelope_max));
 		put_fixed(&ac, level - int(envelope_min), int(envelope_max - envelope_min));
 		for (int i = 0; i < coefs; ++i)
 			env[i] -= level;
-		arrange(frames, bands, (voiced ? frames : 0) + mixes, 0);
+		arrange(frames, bands, (voiced ? frames : 0) + mixes, of_envelope);
 		if (encode_images(&ac))
 			ac.flush();
-		return bits.bytes();
+		return ac.cnt;
 	}
 	// the voice from bytes of data(), as much of it as there is: its frames, pitch, mix and envelope, returns false
 	// when the head is incomplete
 	bool decode(voice_type *voice, int bytes)
 	{
-		BitReader bits(data, std::min(bytes, bytes_max));
-		ac_reader ac(&bits);
-		// voiced frames are marked for now, and get their pitch from the image, the runs up to frames_max, of which only
-		// the first unvoiced one can be empty
-		int frames = 0, voiced = 0;
-		while (1) {
-			int u = ac.get_number(unvoiced_ctx);
-			if (u < 0 || frames + u > frames_max || (frames && !u))
-				return false;
-			for (int i = frames; i < frames + u; ++i)
-				voice->pitch[i] = 0;
-			frames += u;
-			int end = ac.get(end_ctx);
+		ACReader ac(data, std::min(bytes, bytes_max));
+		init_contexts();
+		// voiced frames are marked for now, and get their pitch from the image, the runs up to frames_max
+		int frames = 0, voiced = 0, state = ac.get(&first_ctx), end = 0;
+		if (state < 0)
+			return false;
+		for (; !end; state = !state) {
+			int length = 0;
+			for (int last = 0; !last;) {
+				last = ac.get(run_context(state, ++length));
+				if (last < 0 || frames >= frames_max)
+					return false;
+				voice->pitch[frames++] = state;
+			}
+			voiced += state ? length : 0;
+			end = ac.get(end_context(state, length));
 			if (end < 0)
 				return false;
-			if (end)
-				break;
-			int v = ac.get_number(voiced_ctx);
-			if (v < 0 || frames + v + 1 > frames_max)
-				return false;
-			for (int i = frames; i <= frames + v; ++i)
-				voice->pitch[i] = 1;
-			voiced += v + 1;
-			frames += v + 1;
-			end = ac.get(end_ctx);
-			if (end < 0)
-				return false;
-			if (end)
-				break;
 		}
 		// as long as the last frame reaches, up to the sample before the center of the next
-		int length = frames ? std::min(frames * hop - 1, int(voice_type::audio_max)) : 0, coefs = frames * bands;
+		int length = std::min(frames * hop - 1, int(voice_type::audio_max)), coefs = frames * bands;
 		voice->length = length;
 		voice->frames = frames;
 		int mixes = voiced * mix_width, pitch_level = 0, mix_level = 0, level;
@@ -593,26 +710,17 @@ struct Codec
 			mix_level = pitch_level < 0 ? -1 : get_fixed(&ac, int(mix_scale));
 			if (mix_level < 0)
 				return false;
-			arrange(frames, 1, 0, pitch_ctx);
-			arrange(voiced, mix_width, frames, mix_ctx);
+			arrange(frames, 1, 0, of_pitch);
+			arrange(voiced, mix_width, frames, of_mix);
 		}
-		// without frames, the encoder takes the mean of the envelope as zero
 		level = get_fixed(&ac, int(envelope_max - envelope_min));
 		if (level < 0)
 			return false;
 		level += int(envelope_min);
-		if (!frames && level)
-			return false;
-		arrange(frames, bands, (voiced ? frames : 0) + mixes, 0);
+		arrange(frames, bands, (voiced ? frames : 0) + mixes, of_envelope);
 		if (!decode_images(&ac))
 			return false;
 		const value *pit = temp, *mix = temp + (voiced ? frames : 0);
-		// without a bit of the mix, the mean alone made the noise as strong in every band, from the lowest, where a
-		// voice is all but harmonic
-		bool mix_none = true;
-		for (int s = 0; s < subbands; ++s)
-			if (sub_base[s] == mix_ctx && sub_planes[s])
-				mix_none = false;
 		for (int i = 0; i < frames * voice_type::mix_bands; ++i)
 			voice->mix[i] = 0;
 		for (int t = 0, n = 0; t < frames; ++t) {
@@ -622,7 +730,7 @@ struct Codec
 			value *m = voice->mix + t * voice_type::mix_bands;
 			m[0] = 1;
 			for (int b = 0; b < mix_width; ++b) {
-				value share = mix_none ? 1 - (1 - mix_level / mix_scale) * mix_profile[b] : (mix[n * mix_width + b] + mix_level) / mix_scale;
+				value share = (mix[n * mix_width + b] + mix_shape(mix_level, b)) / mix_scale;
 				m[1 + b] = std::min(std::max(share, value(0)), value(1));
 			}
 			++n;
@@ -630,8 +738,7 @@ struct Codec
 		const value *env = mix + mixes;
 		for (int i = 0; i < coefs; ++i)
 			voice->envelope[i] = std::min(std::max(env[i] + level, envelope_min), envelope_max);
-		if (frames)
-			postfilter(voice, postfilter_gain(value(bytes < bytes_max ? bytes : bytes_max) * 8 * 100 / frames));
+		postfilter(voice, postfilter_gain(value(bytes < bytes_max ? bytes : bytes_max) * 8 * 100 / frames));
 		return true;
 	}
 	// the gain of the postfilter for the bits per second the decoder got: the fewer, the flatter the decoded formants
