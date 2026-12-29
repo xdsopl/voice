@@ -304,6 +304,19 @@ so code must:
   differ, sent in the head, cost as much as it saved. A learned size for each
   band and level together, other biases of what is unknown, or other speeds of
   learning did nothing.
+- The bits of the envelope in pauses come later, by `find_waits()`: those
+  further than 20 frames from any voiced one by a plane, those up to 10 from
+  one not at all, as fricatives and stops are there, and those between in
+  proportion, by the voicing alone, which the reader knows. A pause so gets
+  about a plane less, and a voice without any voiced frame codes as before.
+  Over 136 recordings, that took the envelope over loud frames from 4.75 to
+  4.64 dB RMS at 500 bits per second and 2.25 to 2.11 at 2000, and that over
+  all frames from 4.54 to 4.59 and 2.38 to 2.40. Knowing the energy of each
+  frame did no better. Against version 1, the loud frames now take 16% fewer
+  bytes in the mean of the languages at 250 bits per second, 18 at 500, 16 at
+  800, 20 at 1200, 20 at 2000 and 19 at 4000, the more pauses the more, in
+  each of them 11 to 26% at 250 and 10 to 28% at 500, and on none of 204
+  recordings more, at any of these.
 - The means in the head are in steps of 8, as the coefficients have the rest of
   them anyway, which saves 6 bits.
 - `mix_profile`, which the decoder of version 1 had measured on 40 voices of
@@ -624,7 +637,7 @@ so code must:
   planes, and then the bits of the coefficients of all three images, those
   worth the most first. Once released, don't change what the encoder writes
   or how the decoder reads it: the contexts, what they start
-  from and how they adapt, `rule()`, `learn()` and `find_changes()`, the widths of the fields of the head, the wavelet over time and
+  from and how they adapt, `rule()`, `learn()`, `find_changes()` and `find_waits()`, the widths of the fields of the head, the wavelet over time and
   its levels, the transforms and their groups, the turns and `worth()`, the
   order of the subbands and of the coefficients within them, their weights,
   the dead zone, the scales of the pitch and of the mix, `mix_profile`, the

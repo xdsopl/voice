@@ -369,7 +369,7 @@ struct Codec
 	// contexts for whether it becomes significant and for its sign
 	struct Place
 	{
-		int at, width, kind, level, band, before, after, up, size, change, sig, sign;
+		int at, width, kind, level, band, before, after, up, size, change, wait, sig, sign;
 	};
 	Place place(int g, int at) const
 	{
@@ -385,6 +385,7 @@ struct Codec
 		p.level = l ? std::min(l, 7) - 1 : 7;
 		p.size = rules[kind][p.level][p.band];
 		p.change = kind == of_envelope ? changes[t] : 0;
+		p.wait = kind == of_envelope ? waits[t] : 0;
 		p.sig = 120 * (2 * kind + !l);
 		p.sign = 4 * (2 * kind + !l);
 		return p;
@@ -486,6 +487,38 @@ struct Codec
 			changes[t] = change < 0 ? -steps : steps;
 		}
 	}
+	// how many turns later the bits of each frame of the envelope after the wavelet come: those of pauses, all frames
+	// further than 20 from any voiced one, a whole plane, those up to 10 from one none, so fricatives and stops keep
+	// theirs, and those between in proportion, and across the span of a coefficient the mean of that
+	uint8_t waits[frames_max];
+	int away[frames_max + 1];
+	void find_waits(const voice_type &voice)
+	{
+		const int near = 10, far = 20;
+		int frames = voice.frames;
+		for (int t = 0, last = -far; t < frames; ++t) {
+			if (voice.pitch[t] > 0)
+				last = t;
+			away[t] = t - last;
+		}
+		for (int t = frames - 1, next = frames + far; t >= 0; --t) {
+			if (voice.pitch[t] > 0)
+				next = t;
+			away[t] = std::min(std::max(std::min(away[t], next - t) - near, 0), far - near);
+		}
+		// their sums before each frame
+		for (int t = 0, sum = 0; t <= frames; ++t) {
+			int here = t < frames ? away[t] : 0;
+			away[t] = sum;
+			sum += here;
+		}
+		for (int t = 0; t < frames; ++t) {
+			int span, c = center(t, level[images - 1][t], frames, &span);
+			int lo = std::min(std::max(c - span, 0), frames - 1), hi = std::min(std::max(c + span + 1, lo + 1), frames);
+			int whole = (far - near) * (hi - lo);
+			waits[t] = (turns * (away[hi] - away[lo]) + whole / 2) / whole;
+		}
+	}
 	// the context of whether the sign differs from that of the change of the voicing, if there is one, for the coarse
 	// bands of the envelope, else from that of the one before, or after when there is none before, and
 	// whether that is negative, or none when neither is known
@@ -529,7 +562,7 @@ struct Codec
 	{
 		return turns * planes - 5;
 	}
-	static const int last_turn = -17;
+	static const int last_turn = -17 - turns;
 	// the pitch in Hz in quarters of a semitone above f0_min and back, within those of f0_min and f0_max
 	static value pitch_quarters(value f0)
 	{
@@ -573,14 +606,14 @@ struct Codec
 					while (lacks[i]) {
 						int plane = lacks[i] - 1, bit = (mag >> plane) & 1;
 						if (mag >> lacks[i]) {
-							if (!worth_refining(turn, plane))
+							if (!worth_refining(turn + p.wait, plane))
 								break;
 							if (ac->put(bit, refinement(sub_image[s], mag >> lacks[i])))
 								return false;
 						} else {
 							ACContext *ctx = significance(p, plane);
 							int odds = chance(ctx);
-							if (!worth(turn, plane, odds))
+							if (!worth(turn + p.wait, plane, odds))
 								break;
 							if (ac->put(bit, ctx))
 								return false;
@@ -641,7 +674,7 @@ struct Codec
 					while (lacks[i]) {
 						int plane = lacks[i] - 1, mag = (coef[i] & mag_mask) >> lacks[i], bit;
 						if (mag) {
-							if (!worth_refining(turn, plane))
+							if (!worth_refining(turn + p.wait, plane))
 								break;
 							bit = ac->get(refinement(sub_image[s], mag));
 							if (bit < 0)
@@ -649,7 +682,7 @@ struct Codec
 						} else {
 							ACContext *ctx = significance(p, plane);
 							int odds = chance(ctx);
-							if (!worth(turn, plane, odds))
+							if (!worth(turn + p.wait, plane, odds))
 								break;
 							bit = ac->get(ctx);
 							if (bit < 0)
@@ -753,6 +786,7 @@ struct Codec
 			env[i] -= level;
 		arrange(frames, bands, (voiced ? frames : 0) + mixes, of_envelope);
 		find_changes(voice);
+		find_waits(voice);
 		if (encode_images(&ac))
 			ac.flush();
 		return ac.cnt;
@@ -801,6 +835,7 @@ struct Codec
 		level = level * mean_step + int(envelope_min);
 		arrange(frames, bands, (voiced ? frames : 0) + mixes, of_envelope);
 		find_changes(*voice);
+		find_waits(*voice);
 		if (!decode_images(&ac))
 			return false;
 		const value *pit = temp, *mix = temp + (voiced ? frames : 0);
