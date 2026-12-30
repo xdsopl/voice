@@ -50,7 +50,7 @@ footer { color: silver; font-size: 0.8em; border-top: 1px solid gray; margin-top
 </fieldset>
 <fieldset>
 <legend>original WAV</legend>
-<label title="a voice can come in quiet, as from the microphone, which has no automatic gain, as that would pump the level of the analysis: scale the next recording or audio file so all but its loudest thousandth of samples reach 90% of full scale, at most by 30 dB, never quieter"><input type="checkbox" id="louder" checked> louder</label>
+<label title="a voice can come in quiet, as from the microphone, which has no automatic gain, as that would pump the level of the analysis: scale the next recording or audio file so its loudest sample reaches 90% of full scale, at most by 30 dB, quieter only when it is beyond full scale, and never clipped"><input type="checkbox" id="louder" checked> louder</label>
 <button id="play" disabled>play original</button>
 <button id="save" disabled>save WAV</button>
 </fieldset>
@@ -717,7 +717,7 @@ async function play(which) {
 	stop_playing();
 	if (!result)
 		return;
-	const samples = which == "synthesis" ? synthesis() : which == "decoded" ? decoded() : result.samples;
+	const samples = unclipped(which == "synthesis" ? synthesis() : which == "decoded" ? decoded() : result.samples);
 	/* a new context while not listening, which keeps its own */
 	const ctx = audio_context(!listening);
 	const buffer = ctx.createBuffer(1, samples.length, rate);
@@ -1071,31 +1071,32 @@ function meter(time) {
 		requestAnimationFrame(meter);
 }
 
-/* samples scaled so the loudest, all but the loudest thousandth (a click doesn't count), reach target,
- * at most by max_gain, never made quieter, and clipped to -1 to 1, with the gain */
+/* the largest magnitude of samples */
+function peak_of(samples) {
+	return samples.reduce((peak, x) => Math.max(peak, Math.abs(x)), 0);
+}
+/* samples to play or save: all of them quieter when one is beyond -1 to 1, so none is clipped, else as they are */
+function unclipped(samples) {
+	const peak = peak_of(samples);
+	return peak > 1 ? samples.map(x => x / peak) : samples;
+}
+/* samples scaled so the loudest one reaches target, at most by max_gain, and made quieter only when it is beyond 1,
+ * with the gain: none is clipped, so a click holds the gain back */
 function louder(samples, target = 0.9, max_gain = 32) {
-	if (!samples.length)
+	const peak = peak_of(samples);
+	if (!peak)
 		return { samples, gain: 1 };
-	const n = 16384, bins = new Uint32Array(n);
-	for (const x of samples)
-		++bins[Math.min(n - 1, Math.floor(Math.abs(x) * n))];
-	let rest = Math.floor(samples.length / 1000), i = n - 1;
-	while (i > 0 && rest >= bins[i])
-		rest -= bins[i--];
-	const gain = Math.min(max_gain, Math.max(1, target * n / (i + 1)));
-	const out = new Float32Array(samples.length);
-	for (let j = 0; j < samples.length; ++j)
-		out[j] = Math.min(1, Math.max(-1, samples[j] * gain));
-	return { samples: out, gain };
+	const gain = peak > 1 ? target / peak : Math.min(max_gain, Math.max(1, target / peak));
+	return { samples: samples.map(x => x * gain), gain };
 }
 /* louder, unless that is unticked */
 function as_loud(samples) {
 	return $("louder").checked ? louder(samples) : { samples, gain: 1 };
 }
 function show_gain(gain) {
-	const dB = (20 * Math.log10(gain)).toFixed(1);
-	if (dB > 0)
-		status($("status").textContent + ", made " + dB + " dB louder");
+	const dB = 20 * Math.log10(gain), text = Math.abs(dB).toFixed(1);
+	if (text > 0)
+		status($("status").textContent + ", made " + text + " dB " + (dB > 0 ? "louder" : "quieter"));
 }
 
 /* records while record or the space bar is held, from the last chunks heard before */
@@ -1183,6 +1184,7 @@ window.addEventListener("blur", stop_recording);
 
 /* 16 bit PCM */
 function save_wav(samples, name) {
+	samples = unclipped(samples);
 	const bytes = new ArrayBuffer(44 + 2 * samples.length), view = new DataView(bytes);
 	const text = (pos, str) => { for (let i = 0; i < str.length; ++i) view.setUint8(pos + i, str.charCodeAt(i)); };
 	text(0, "RIFF");
@@ -1199,7 +1201,7 @@ function save_wav(samples, name) {
 	text(36, "data");
 	view.setUint32(40, 2 * samples.length, true);
 	for (let i = 0; i < samples.length; ++i)
-		view.setInt16(44 + 2 * i, Math.round(32767 * Math.min(Math.max(samples[i], -1), 1)), true);
+		view.setInt16(44 + 2 * i, Math.round(32767 * samples[i]), true);
 	const link = document.createElement("a");
 	link.href = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
 	link.download = name;

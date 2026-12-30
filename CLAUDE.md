@@ -67,12 +67,14 @@ README.md for usage and how it works.
   and the events map to those by `currentTime` and the delay of the sound
   to the page, from the browser's latency of the microphone until set: one
   browser came about 70 ms short. A recording or an audio file is
-  made louder, unless louder is unticked, by `louder()`: scaled so all but its loudest
-  thousandth of samples reach 90% of full scale, at most 32 times (30 dB),
-  never quieter, clipped, the gain in the status, as the microphone has no
+  made louder, unless louder is unticked, by `louder()`: scaled so its loudest
+  sample reaches 90% of full scale, at most 32 times (30 dB), quieter only
+  when it is beyond full scale, the gain in the status, as the microphone has no
   automatic gain, which would pump the level of the analysis, and an
   iPhone's comes in quiet. A coded voice stays as it is, and so does what the
-  native program reads. The cuts, the delay and louder are kept in
+  native program reads. Nothing is ever clipped: a click holds the gain of
+  `louder()` back, and what is played or saved as a WAV file is made quieter
+  as a whole by `unclipped()` when a sample is beyond full scale. The cuts, the delay and louder are kept in
   `localStorage`. Or it opens an audio
   file, decodes it with an `OfflineAudioContext` at the rate of the module
   it runs, mixing it to mono, runs the module, copies its results and draws the views: the spectrogram with the
